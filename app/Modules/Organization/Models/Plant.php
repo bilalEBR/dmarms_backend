@@ -1,0 +1,28 @@
+<?php
+
+namespace App\Modules\Organization\Models;
+
+use Illuminate\Database\Eloquent\Model;
+use Illuminate\Database\Eloquent\Relations\BelongsTo;
+use Illuminate\Database\Eloquent\Relations\HasMany;
+
+class Plant extends Model
+{
+    protected $table = 'org_plants';
+    protected $fillable = ['tenant_id', 'city_id', 'plant_name', 'code', 'is_active'];
+
+    public function tenant(): BelongsTo
+    {
+        return $this->belongsTo(Tenant::class);
+    }
+
+    public function city(): BelongsTo
+    {
+        return $this->belongsTo(City::class);
+    }
+
+    public function departments(): HasMany
+    {
+        return $this->hasMany(Department::class);
+    }
+}
