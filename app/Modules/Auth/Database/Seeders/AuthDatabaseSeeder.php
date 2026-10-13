@@ -51,5 +51,8 @@ class AuthDatabaseSeeder extends Seeder
             'is_active' => true,
         ]);
         $plantManager->assignRole('Plant Manager');
+
+        // 5. Seed the RBAC permission catalog + role/permission matrix
+        $this->call(PermissionsSeeder::class);
     }
 }
