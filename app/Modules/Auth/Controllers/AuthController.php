@@ -48,7 +48,10 @@ class AuthController extends Controller
                     'id' => $user->id,
                     'name' => $user->name,
                     'email' => $user->email,
+                    'roles' => $user->getRoleNames(),
                     'role' => $user->roles->first()?->name ?? 'User',
+                    'permissions' => $user->getAllPermissions()->pluck('name'),
+                    'scope' => config('access.scopes.' . $user->roles->first()?->name, config('access.default_scope', 'plant')),
                     'tenant' => $user->tenant ? ['id' => $user->tenant->id, 'name' => $user->tenant->company_name] : null,
                     'plant' => $user->plant ? ['id' => $user->plant->id, 'name' => $user->plant->plant_name] : null,
                 ]
@@ -65,7 +68,12 @@ class AuthController extends Controller
 
         return response()->json([
             'status' => 'success',
-            'data' => $user
+            'data' => array_merge($user->toArray(), [
+                'role' => $user->getRoleNames()->first() ?? 'User',
+                'roles' => $user->getRoleNames(),
+                'permissions' => $user->getAllPermissions()->pluck('name'),
+                'scope' => config('access.scopes.' . $user->getRoleNames()->first(), config('access.default_scope', 'plant')),
+            ]),
         ]);
     }
 

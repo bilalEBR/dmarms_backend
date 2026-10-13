@@ -12,7 +12,9 @@ Route::get('/tenants', [TenantController::class, 'index']);
 
 // 🔒 Protected Endpoints (Requires Sanctum Token)
 Route::middleware('auth:sanctum')->group(function () {
-    Route::get('/plants', [PlantController::class, 'index']);
-    Route::get('/departments', [DepartmentController::class, 'index']);
-    Route::get('/plants/{plantId}/departments', [DepartmentController::class, 'byPlant']);
+    Route::middleware('permission:organization.view')->group(function () {
+        Route::get('/plants', [PlantController::class, 'index']);
+        Route::get('/departments', [DepartmentController::class, 'index']);
+        Route::get('/plants/{plantId}/departments', [DepartmentController::class, 'byPlant']);
+    });
 });

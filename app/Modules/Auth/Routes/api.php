@@ -14,10 +14,14 @@ Route::middleware('auth:sanctum')->group(function () {
     Route::post('/logout', [AuthController::class, 'logout']);
 
     // User Management
-    Route::get('/users', [UserController::class, 'index']);
-    Route::post('/users', [UserController::class, 'store']);
+    Route::middleware('permission:admin.users.manage')->group(function () {
+        Route::get('/users', [UserController::class, 'index']);
+        Route::post('/users', [UserController::class, 'store']);
+    });
 
     // Shift Templates
-    Route::get('/shifts', [ShiftTemplateController::class, 'index']);
-    Route::post('/shifts', [ShiftTemplateController::class, 'store']);
+    Route::get('/shifts', [ShiftTemplateController::class, 'index'])
+        ->middleware('permission:shifts.view');
+    Route::post('/shifts', [ShiftTemplateController::class, 'store'])
+        ->middleware('permission:shifts.manage');
 });

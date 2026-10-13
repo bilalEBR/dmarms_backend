@@ -7,16 +7,24 @@ use App\Modules\Inventory\Controllers\PurchaseRequestController;
 
 // 🔒 All Inventory & Forex operations require authentication
 Route::middleware('auth:sanctum')->group(function () {
-    // Spare Parts & Forex Risk Alerts
-    Route::get('/spare-parts', [SparePartController::class, 'index']);
-    Route::post('/spare-parts', [SparePartController::class, 'store']);
-    Route::get('/forex-alerts', [SparePartController::class, 'forexAlerts']);
+    // Read
+    Route::middleware('permission:inventory.view')->group(function () {
+        Route::get('/spare-parts', [SparePartController::class, 'index']);
+        Route::get('/transactions', [StockTransactionController::class, 'index']);
+        Route::get('/purchase-requests', [PurchaseRequestController::class, 'index']);
+    });
 
-    // Stock Movements
-    Route::get('/transactions', [StockTransactionController::class, 'index']);
-    Route::post('/transactions', [StockTransactionController::class, 'store']);
+    // Write
+    Route::middleware('permission:inventory.manage')->group(function () {
+        Route::post('/spare-parts', [SparePartController::class, 'store']);
+        Route::post('/transactions', [StockTransactionController::class, 'store']);
+    });
+
+    // Forex Risk Alerts (Forecasting)
+    Route::get('/forex-alerts', [SparePartController::class, 'forexAlerts'])
+        ->middleware('permission:forecasting.view');
 
     // Purchase Requests
-    Route::get('/purchase-requests', [PurchaseRequestController::class, 'index']);
-    Route::post('/purchase-requests', [PurchaseRequestController::class, 'store']);
+    Route::post('/purchase-requests', [PurchaseRequestController::class, 'store'])
+        ->middleware('permission:procurement.request');
 });
