@@ -6,6 +6,7 @@ use Illuminate\Foundation\Auth\User as Authenticatable;
 use Illuminate\Notifications\Notifiable;
 use Laravel\Sanctum\HasApiTokens;
 use Spatie\Permission\Traits\HasRoles;
+use App\Foundation\Tenancy\TenantScoped;
 use Illuminate\Database\Eloquent\Relations\BelongsTo;
 use App\Modules\Organization\Models\Tenant;
 use App\Modules\Organization\Models\Plant;
@@ -13,7 +14,7 @@ use App\Modules\Organization\Models\Department;
 
 class User extends Authenticatable
 {
-    use HasApiTokens, HasRoles, Notifiable;
+    use HasApiTokens, HasRoles, Notifiable, TenantScoped;
 
     protected $table = 'auth_users';
 

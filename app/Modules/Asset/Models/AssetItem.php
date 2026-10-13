@@ -8,9 +8,12 @@ use Illuminate\Database\Eloquent\Relations\HasMany;
 use App\Modules\Organization\Models\Tenant;
 use App\Modules\Organization\Models\Plant;
 use App\Modules\Organization\Models\Department;
+use App\Foundation\Tenancy\TenantScoped;
 
 class AssetItem extends Model
 {
+    use TenantScoped;
+
     protected $table = 'asset_items';
 
     protected $fillable = [

@@ -4,9 +4,12 @@ namespace App\Modules\Auth\Models;
 
 use Illuminate\Database\Eloquent\Model;
 use Illuminate\Database\Eloquent\Relations\BelongsTo;
+use App\Foundation\Tenancy\TenantScoped;
 
 class UserShiftSchedule extends Model
 {
+    use TenantScoped;
+
     protected $table = 'auth_user_shift_schedules';
 
     protected $fillable = [

@@ -11,9 +11,12 @@ use App\Modules\Organization\Models\Plant;
 use App\Modules\Organization\Models\Department;
 use App\Modules\Asset\Models\AssetItem;
 use App\Modules\Auth\Models\User;
+use App\Foundation\Tenancy\TenantScoped;
 
 class WorkOrder extends Model
 {
+    use TenantScoped;
+
     protected $table = 'maint_work_orders';
 
     protected $fillable = [

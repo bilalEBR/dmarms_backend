@@ -4,11 +4,14 @@ namespace App\Modules\Auth\Models;
 
 use Illuminate\Database\Eloquent\Model;
 use Illuminate\Database\Eloquent\Relations\BelongsTo;
+use App\Foundation\Tenancy\TenantScoped;
 use App\Modules\Organization\Models\Tenant;
 use App\Modules\Organization\Models\Plant;
 
 class ShiftTemplate extends Model
 {
+    use TenantScoped;
+
     protected $table = 'auth_shift_templates';
 
     protected $fillable = [

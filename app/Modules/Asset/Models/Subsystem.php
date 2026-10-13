@@ -6,9 +6,12 @@ use Illuminate\Database\Eloquent\Model;
 use Illuminate\Database\Eloquent\Relations\BelongsTo;
 use App\Modules\Organization\Models\Tenant;
 use App\Modules\Organization\Models\Plant;
+use App\Foundation\Tenancy\TenantScoped;
 
 class Subsystem extends Model
 {
+    use TenantScoped;
+
     protected $table = 'asset_subsystems';
 
     protected $fillable = [

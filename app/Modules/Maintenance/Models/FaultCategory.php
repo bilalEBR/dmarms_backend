@@ -7,9 +7,12 @@ use Illuminate\Database\Eloquent\Relations\BelongsTo;
 use Illuminate\Database\Eloquent\Relations\HasMany;
 use App\Modules\Organization\Models\Tenant;
 use App\Modules\Organization\Models\Plant;
+use App\Foundation\Tenancy\TenantScoped;
 
 class FaultCategory extends Model
 {
+    use TenantScoped;
+
     protected $table = 'maint_fault_categories';
 
     protected $fillable = [

@@ -7,9 +7,12 @@ use Illuminate\Database\Eloquent\Relations\BelongsTo;
 use App\Modules\Organization\Models\Tenant;
 use App\Modules\Organization\Models\Plant;
 use App\Modules\Inventory\Models\SparePart;
+use App\Foundation\Tenancy\TenantScoped;
 
 class WorkOrderSparePart extends Model
 {
+    use TenantScoped;
+
     protected $table = 'maint_work_order_spare_parts';
 
     protected $fillable = [

@@ -7,9 +7,12 @@ use Illuminate\Database\Eloquent\Relations\BelongsTo;
 use App\Modules\Organization\Models\Tenant;
 use App\Modules\Organization\Models\Plant;
 use App\Modules\Auth\Models\User;
+use App\Foundation\Tenancy\TenantScoped;
 
 class PurchaseRequest extends Model
 {
+    use TenantScoped;
+
     protected $table = 'inv_purchase_requests';
 
     protected $fillable = [

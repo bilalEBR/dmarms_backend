@@ -5,9 +5,12 @@ namespace App\Modules\Organization\Models;
 use Illuminate\Database\Eloquent\Model;
 use Illuminate\Database\Eloquent\Relations\BelongsTo;
 use Illuminate\Database\Eloquent\Relations\HasMany;
+use App\Foundation\Tenancy\TenantScoped;
 
 class Plant extends Model
 {
+    use TenantScoped;
+
     protected $table = 'org_plants';
     protected $fillable = ['tenant_id', 'city_id', 'plant_name', 'code', 'is_active'];
 
