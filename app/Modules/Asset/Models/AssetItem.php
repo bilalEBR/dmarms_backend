@@ -1,0 +1,60 @@
+<?php
+
+namespace App\Modules\Asset\Models;
+
+use Illuminate\Database\Eloquent\Model;
+use Illuminate\Database\Eloquent\Relations\BelongsTo;
+use Illuminate\Database\Eloquent\Relations\HasMany;
+use App\Modules\Organization\Models\Tenant;
+use App\Modules\Organization\Models\Plant;
+use App\Modules\Organization\Models\Department;
+use App\Foundation\Tenancy\TenantScoped;
+
+class AssetItem extends Model
+{
+    use TenantScoped;
+
+    protected $table = 'asset_items';
+
+    protected $fillable = [
+        'tenant_id',
+        'plant_id',
+        'department_id',
+        'asset_category_id',
+        'name',
+        'manufacturer',
+        'model_number',
+        'serial_number',
+        'qr_code_uid',
+        'status',
+        'criticality_level',
+        'installation_date',
+        'purchase_cost',
+        'image_path',
+    ];
+
+    public function tenant(): BelongsTo
+    {
+        return $this->belongsTo(Tenant::class, 'tenant_id');
+    }
+
+    public function plant(): BelongsTo
+    {
+        return $this->belongsTo(Plant::class, 'plant_id');
+    }
+
+    public function department(): BelongsTo
+    {
+        return $this->belongsTo(Department::class, 'department_id');
+    }
+
+    public function category(): BelongsTo
+    {
+        return $this->belongsTo(AssetCategory::class, 'asset_category_id');
+    }
+
+    public function subsystems(): HasMany
+    {
+        return $this->hasMany(Subsystem::class, 'asset_item_id');
+    }
+}
