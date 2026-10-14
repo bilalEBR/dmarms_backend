@@ -29,13 +29,26 @@ class AuthDatabaseSeeder extends Seeder
         }
 
         // 2. Seed Super Admin User (Global SaaS Level)
-        $superAdmin = User::create([
-            'name' => 'Super Administrator',
-            'email' => 'admin@dmarms.com',
-            'password' => Hash::make('password'),
-            'is_active' => true,
-        ]);
+        $superAdmin = User::firstOrCreate(
+            ['email' => 'admin@dmarms.com'],
+            [
+                'name' => 'Super Administrator',
+                'password' => Hash::make('password'),
+                'is_active' => true,
+            ]
+        );
         $superAdmin->assignRole('Super Admin');
+
+        // Seed Custom Super Admin requested by user
+        $customSuperAdmin = User::firstOrCreate(
+            ['email' => 'superadmin@test.com'],
+            [
+                'name' => 'Custom Super Admin',
+                'password' => Hash::make('12345678'),
+                'is_active' => true,
+            ]
+        );
+        $customSuperAdmin->assignRole('Super Admin');
 
         // 3. Get Habesha Breweries Tenant & Hawassa Plant
         $tenant = Tenant::first();
