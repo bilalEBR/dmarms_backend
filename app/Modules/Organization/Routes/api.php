@@ -26,5 +26,8 @@ Route::middleware('auth:sanctum')->group(function () {
         Route::put('/tenants/{id}', [TenantController::class, 'update'])->whereNumber('id');
         Route::delete('/tenants/{id}', [TenantController::class, 'destroy'])->whereNumber('id');
         Route::post('/tenants/{id}/managers', [TenantController::class, 'addManager'])->whereNumber('id');
+        Route::put('/tenants/{id}/managers/{managerId}', [TenantController::class, 'updateManager'])
+            ->whereNumber('id')
+            ->whereNumber('managerId');
     });
 });
