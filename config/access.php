@@ -53,6 +53,7 @@ return [
         // Administration
         'admin.users.manage',
         'admin.settings.manage',
+        'admin.tenants.manage',
 
         // Shifts (workforce scheduling)
         'shifts.view',
