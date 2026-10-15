@@ -17,6 +17,7 @@ Route::middleware('auth:sanctum')->group(function () {
     Route::middleware('permission:admin.users.manage')->group(function () {
         Route::get('/users', [UserController::class, 'index']);
         Route::post('/users', [UserController::class, 'store']);
+        Route::get('/roles', [UserController::class, 'roles']);
     });
 
     // Shift Templates
