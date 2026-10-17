@@ -136,6 +136,9 @@ class UserController extends Controller
         // Tenant/plant scoped managers always create users inside their own tenant.
         if (! $scope->isGlobal()) {
             $validated['tenant_id'] = $scope->tenantId;
+            if ($scope->plantId) {
+                $validated['plant_id'] = $scope->plantId;
+            }
         }
 
         $this->assertRelationInScope($validated);
@@ -176,6 +179,10 @@ class UserController extends Controller
                     'message' => 'You cannot deactivate your own account.',
                 ], 403);
             }
+        }
+
+        if ($this->scope()->isPlant() && $this->scope()->plantId) {
+            $validated['plant_id'] = $this->scope()->plantId;
         }
 
         $role = $validated['role'];

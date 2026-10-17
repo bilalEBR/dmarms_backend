@@ -4,6 +4,7 @@ use Illuminate\Support\Facades\Route;
 use App\Modules\Auth\Controllers\AuthController;
 use App\Modules\Auth\Controllers\UserController;
 use App\Modules\Auth\Controllers\ShiftTemplateController;
+use App\Modules\Auth\Controllers\UserShiftScheduleController;
 
 // Public Auth Endpoints
 Route::post('/login', [AuthController::class, 'login']);
@@ -22,9 +23,20 @@ Route::middleware('auth:sanctum')->group(function () {
         Route::get('/roles', [UserController::class, 'roles']);
     });
 
-    // Shift Templates
+    // Shift Templates & Roster Assignment
     Route::get('/shifts', [ShiftTemplateController::class, 'index'])
         ->middleware('permission:shifts.view');
-    Route::post('/shifts', [ShiftTemplateController::class, 'store'])
+
+    Route::middleware('permission:shifts.manage')->group(function () {
+        Route::post('/shifts', [ShiftTemplateController::class, 'store']);
+        Route::put('/shifts/{shift}', [ShiftTemplateController::class, 'update']);
+        Route::delete('/shifts/{shift}', [ShiftTemplateController::class, 'destroy']);
+    });
+
+    Route::get('/shift-assignments', [UserShiftScheduleController::class, 'index'])
+        ->middleware('permission:shifts.view');
+    Route::post('/shift-assignments', [UserShiftScheduleController::class, 'store'])
+        ->middleware('permission:shifts.manage');
+    Route::delete('/shift-assignments/{assignment}', [UserShiftScheduleController::class, 'destroy'])
         ->middleware('permission:shifts.manage');
 });
