@@ -177,7 +177,12 @@ return [
             'Technician',
             'Production Operator',
         ],
-        'plant' => [],
+        'plant' => [
+            'Technical Manager',
+            'Store Officer',
+            'Production Operator',
+            'Technician',
+        ],
     ],
 
     /*
