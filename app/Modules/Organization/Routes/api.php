@@ -18,6 +18,19 @@ Route::middleware('auth:sanctum')->group(function () {
         Route::get('/plants/{plantId}/departments', [DepartmentController::class, 'byPlant']);
     });
 
+    // Plant (branch) administration — Company Manager & Super Admin
+    Route::middleware('permission:organization.manage')->group(function () {
+        Route::get('/plants/manage', [PlantController::class, 'manage']);
+        Route::post('/plants', [PlantController::class, 'store']);
+        Route::get('/plants/{id}', [PlantController::class, 'show'])->whereNumber('id');
+        Route::put('/plants/{id}', [PlantController::class, 'update'])->whereNumber('id');
+        Route::delete('/plants/{id}', [PlantController::class, 'destroy'])->whereNumber('id');
+        Route::post('/plants/{id}/managers', [PlantController::class, 'addManager'])->whereNumber('id');
+        Route::put('/plants/{id}/managers/{managerId}', [PlantController::class, 'updateManager'])
+            ->whereNumber('id')
+            ->whereNumber('managerId');
+    });
+
     // Company (Tenant) administration — Super Admin only
     Route::middleware('permission:admin.tenants.manage')->group(function () {
         Route::get('/tenants/manage', [TenantController::class, 'manage']);
