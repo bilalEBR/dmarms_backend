@@ -82,6 +82,7 @@ return [
             'forecasting.view',
             'reports.view',
             'reports.export',
+            'admin.users.manage',
         ],
 
         'Plant Manager' => [
@@ -157,6 +158,26 @@ return [
         'Store Officer' => 'plant',
         'Technician' => 'plant',
         'Production Operator' => 'plant',
+    ],
+
+    /*
+    |--------------------------------------------------------------------------
+    | Assignable Roles -> Data Scope
+    |--------------------------------------------------------------------------
+    | Roles that an administrator may grant to users they create/manage,
+    | keyed by the administrator's own data scope. '*' grants every role.
+    | Anything not listed cannot be assigned (prevents privilege escalation).
+    */
+    'assignable_roles' => [
+        'global' => '*',
+        'tenant' => [
+            'Plant Manager',
+            'Technical Manager',
+            'Store Officer',
+            'Technician',
+            'Production Operator',
+        ],
+        'plant' => [],
     ],
 
     /*
