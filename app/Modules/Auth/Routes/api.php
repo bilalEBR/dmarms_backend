@@ -17,6 +17,8 @@ Route::middleware('auth:sanctum')->group(function () {
     Route::middleware('permission:admin.users.manage')->group(function () {
         Route::get('/users', [UserController::class, 'index']);
         Route::post('/users', [UserController::class, 'store']);
+        Route::put('/users/{user}', [UserController::class, 'update']);
+        Route::put('/users/{user}/password', [UserController::class, 'updatePassword']);
         Route::get('/roles', [UserController::class, 'roles']);
     });
 
