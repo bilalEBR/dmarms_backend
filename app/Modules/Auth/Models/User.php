@@ -8,6 +8,7 @@ use Laravel\Sanctum\HasApiTokens;
 use Spatie\Permission\Traits\HasRoles;
 use App\Foundation\Tenancy\TenantScoped;
 use Illuminate\Database\Eloquent\Relations\BelongsTo;
+use Illuminate\Database\Eloquent\Relations\HasMany;
 use App\Modules\Organization\Models\Tenant;
 use App\Modules\Organization\Models\Plant;
 use App\Modules\Organization\Models\Department;
@@ -58,5 +59,10 @@ class User extends Authenticatable
     public function defaultShiftTemplate(): BelongsTo
     {
         return $this->belongsTo(ShiftTemplate::class, 'default_shift_template_id');
+    }
+
+    public function shiftSchedules(): HasMany
+    {
+        return $this->hasMany(UserShiftSchedule::class, 'user_id');
     }
 }

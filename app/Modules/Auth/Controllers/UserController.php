@@ -45,6 +45,22 @@ class UserController extends Controller
             $query->whereHas('roles', fn ($builder) => $builder->where('name', $role));
         }
 
+        // Shift roster filters: restrict to staff assigned (or not assigned) on a date.
+        $workDate = $request->query('work_date');
+        $shiftTemplateId = $request->query('shift_template_id');
+        $unassigned = filter_var($request->query('unassigned'), FILTER_VALIDATE_BOOLEAN);
+
+        if ($unassigned && is_string($workDate) && $workDate !== '') {
+            $query->whereDoesntHave('shiftSchedules', fn ($builder) => $builder->whereDate('work_date', $workDate));
+        } elseif ($shiftTemplateId) {
+            $query->whereHas('shiftSchedules', function ($builder) use ($shiftTemplateId, $workDate) {
+                $builder->where('shift_template_id', $shiftTemplateId);
+                if (is_string($workDate) && $workDate !== '') {
+                    $builder->whereDate('work_date', $workDate);
+                }
+            });
+        }
+
         $status = $request->query('status');
         if ($status === 'active' || $status === 'inactive') {
             $query->where('is_active', $status === 'active');
