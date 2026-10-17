@@ -82,8 +82,6 @@ return [
             'forecasting.view',
             'reports.view',
             'reports.export',
-            'admin.users.manage',
-            'admin.settings.manage',
         ],
 
         'Plant Manager' => [
