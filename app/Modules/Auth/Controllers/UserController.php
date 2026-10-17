@@ -2,11 +2,15 @@
 
 namespace App\Modules\Auth\Controllers;
 
+use App\Foundation\Tenancy\DataScope;
 use App\Http\Controllers\Controller;
 use App\Modules\Auth\Models\User;
+use App\Modules\Organization\Models\Department;
+use App\Modules\Organization\Models\Plant;
 use Illuminate\Http\Request;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Support\Facades\Hash;
+use Illuminate\Validation\Rule;
 use Spatie\Permission\Models\Role;
 
 class UserController extends Controller
@@ -15,25 +19,34 @@ class UserController extends Controller
     {
         $query = User::with(['tenant', 'plant', 'roles']);
 
-        $search = trim((string) $request->query('search', ''));
-        if ($search !== '') {
-            $query->where(function ($q) use ($search) {
-                $like = "%{$search}%";
-                $q->where('name', 'like', $like)
-                    ->orWhere('email', 'like', $like)
-                    ->orWhere('phone_number', 'like', $like);
+        $tenantId = $request->query('tenant_id');
+        if ($this->scopeIsGlobal() && $tenantId) {
+            $query->where('tenant_id', $tenantId);
+        }
+
+        // Plant filtering always applies; the model's TenantScoped global scope
+        // intersects it with the caller's own tenant, so it can never leak.
+        $plantId = $request->query('plant_id');
+        if ($plantId) {
+            $query->where('plant_id', $plantId);
+        }
+
+        $search = $request->query('search');
+        if (is_string($search) && $search !== '') {
+            $query->where(function ($builder) use ($search) {
+                $builder->where('name', 'like', "%{$search}%")
+                    ->orWhere('email', 'like', "%{$search}%")
+                    ->orWhere('phone_number', 'like', "%{$search}%");
             });
         }
 
         $role = $request->query('role');
-
         if ($role && $role !== 'all') {
-            $query->whereHas('roles', fn ($q) => $q->where('name', $role));
+            $query->whereHas('roles', fn ($builder) => $builder->where('name', $role));
         }
 
         $status = $request->query('status');
-
-        if (in_array($status, ['active', 'inactive'], true)) {
+        if ($status === 'active' || $status === 'inactive') {
             $query->where('is_active', $status === 'active');
         }
 
@@ -69,7 +82,7 @@ class UserController extends Controller
     }
 
     /**
-     * Global (unfiltered) user aggregates for the admin summary strip.
+     * Scope-wide user aggregates for the admin summary strip.
      *
      * @return array<string, int>
      */
@@ -77,21 +90,23 @@ class UserController extends Controller
     {
         $total = User::count();
         $active = User::where('is_active', true)->count();
+        $managerRole = $this->scopeIsGlobal() ? 'Company Manager' : 'Plant Manager';
 
         return [
             'total' => $total,
             'active' => $active,
             'inactive' => $total - $active,
-            'managers' => User::whereHas('roles', fn ($role) => $role->where('name', 'Company Manager'))->count(),
+            'managers' => User::whereHas('roles', fn ($role) => $role->where('name', $managerRole))->count(),
         ];
     }
 
     /**
-     * Role catalog with their granted permissions, for the admin console.
+     * Role catalog (with granted permissions) that the caller may assign.
      */
     public function roles(): JsonResponse
     {
         $roles = Role::with('permissions')
+            ->whereIn('name', $this->assignableRoleNames())
             ->orderBy('name')
             ->get()
             ->map(fn ($role) => [
@@ -106,20 +121,172 @@ class UserController extends Controller
     public function store(Request $request): JsonResponse
     {
         $validated = $request->validate([
-            'tenant_id' => 'nullable|exists:org_tenants,id',
-            'plant_id' => 'nullable|exists:org_plants,id',
-            'department_id' => 'nullable|exists:org_departments,id',
             'name' => 'required|string|max:255',
             'email' => 'required|email|unique:auth_users,email',
             'password' => 'required|string|min:8',
-            'role' => 'required|string|exists:roles,name',
+            'phone_number' => 'nullable|string|max:20',
+            'role' => ['required', 'string', Rule::in($this->assignableRoleNames())],
+            'plant_id' => 'nullable|integer|exists:org_plants,id',
+            'department_id' => 'nullable|integer|exists:org_departments,id',
+            'tenant_id' => 'nullable|integer|exists:org_tenants,id',
         ]);
+
+        $scope = $this->scope();
+
+        // Tenant/plant scoped managers always create users inside their own tenant.
+        if (! $scope->isGlobal()) {
+            $validated['tenant_id'] = $scope->tenantId;
+        }
+
+        $this->assertRelationInScope($validated);
+
+        $role = $validated['role'];
+        unset($validated['role']);
 
         $validated['password'] = Hash::make($validated['password']);
 
         $user = User::create($validated);
-        $user->assignRole($request->role);
+        $user->assignRole($role);
 
         return response()->json(['status' => 'success', 'data' => $user], 201);
+    }
+
+    public function update(Request $request, User $user): JsonResponse
+    {
+        $this->assertTargetManageable($user);
+
+        $validated = $request->validate([
+            'name' => 'required|string|max:255',
+            'email' => ['required', 'email', Rule::unique('auth_users', 'email')->ignore($user->id)],
+            'phone_number' => 'nullable|string|max:20',
+            'role' => ['required', 'string', Rule::in($this->assignableRoleNames())],
+            'plant_id' => 'nullable|integer|exists:org_plants,id',
+            'is_active' => 'sometimes|boolean',
+        ]);
+
+        $this->assertRelationInScope($validated);
+
+        if ($request->user()->is($user)) {
+            if (($validated['role'] ?? null) !== $user->getRoleNames()->first()) {
+                return $this->error('You cannot change your own role.', 'role');
+            }
+            if (array_key_exists('is_active', $validated) && ! $validated['is_active']) {
+                return response()->json([
+                    'status' => 'error',
+                    'message' => 'You cannot deactivate your own account.',
+                ], 403);
+            }
+        }
+
+        $role = $validated['role'];
+        unset($validated['role']);
+
+        $user->update($validated);
+
+        if (! $user->hasRole($role)) {
+            $user->syncRoles([$role]);
+        }
+
+        return response()->json(['status' => 'success', 'data' => $user->fresh(['roles', 'tenant', 'plant'])]);
+    }
+
+    public function updatePassword(Request $request, User $user): JsonResponse
+    {
+        $this->assertTargetManageable($user);
+
+        $validated = $request->validate([
+            'password' => 'required|string|min:8',
+        ]);
+
+        $user->update(['password' => Hash::make($validated['password'])]);
+
+        return response()->json(['status' => 'success', 'message' => 'Password updated.']);
+    }
+
+    /**
+     * Resolve the current request's data scope (falls back to global in
+     * console/queue contexts where no scope is bound).
+     */
+    private function scope(): DataScope
+    {
+        return app()->bound(DataScope::class)
+            ? app(DataScope::class)
+            : new DataScope(DataScope::GLOBAL);
+    }
+
+    private function scopeIsGlobal(): bool
+    {
+        return $this->scope()->isGlobal();
+    }
+
+    /**
+     * Role names the current caller may assign to users.
+     *
+     * @return array<int, string>
+     */
+    private function assignableRoleNames(): array
+    {
+        $scope = $this->scope();
+        $key = $scope->isGlobal() ? 'global' : ($scope->isTenant() ? 'tenant' : 'plant');
+        $assignable = config("access.assignable_roles.{$key}", []);
+
+        if ($assignable === '*') {
+            return Role::orderBy('name')->pluck('name')->all();
+        }
+
+        return $assignable;
+    }
+
+    /**
+     * Ensure a tenant-scoped manager cannot touch users holding roles beyond
+     * their own assignable set (e.g. a peer Company Manager or Super Admin).
+     */
+    private function assertTargetManageable(User $user): void
+    {
+        if ($this->scopeIsGlobal()) {
+            return;
+        }
+
+        $allowed = $this->assignableRoleNames();
+        $targetRoles = $user->getRoleNames();
+
+        if ($targetRoles->contains(fn ($name) => ! in_array($name, $allowed, true))) {
+            abort(response()->json([
+                'status' => 'error',
+                'message' => 'You are not allowed to manage this user.',
+            ], 403));
+        }
+    }
+
+    /**
+     * Validate that referenced plant/department records fall within the
+     * caller's data scope (models are tenant/plant scoped automatically).
+     *
+     * @param  array<string, mixed>  $validated
+     */
+    private function assertRelationInScope(array $validated): void
+    {
+        if (! $this->scopeIsGlobal()) {
+            $this->assertModelInScope(Plant::class, $validated['plant_id'] ?? null, 'plant_id');
+            $this->assertModelInScope(Department::class, $validated['department_id'] ?? null, 'department_id');
+        }
+    }
+
+    /**
+     * @param  class-string<\Illuminate\Database\Eloquent\Model>  $model
+     */
+    private function assertModelInScope(string $model, mixed $id, string $field): void
+    {
+        if (empty($id)) {
+            return;
+        }
+
+        if (! $model::whereKey($id)->exists()) {
+            abort(response()->json([
+                'status' => 'error',
+                'message' => 'The selected record is outside your scope.',
+                'errors' => [$field => ['The selected value is invalid.']],
+            ], 422));
+        }
     }
 }
