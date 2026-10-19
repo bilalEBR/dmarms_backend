@@ -144,6 +144,18 @@ return [
 
     /*
     |--------------------------------------------------------------------------
+    | Role -> Denied Permissions
+    |--------------------------------------------------------------------------
+    | Subtracted from a role's resolved grants. Lets a '*' superuser role opt
+    | out of individual capabilities without enumerating the whole catalog.
+    | Applied by PermissionsSeeder; re-seed for changes to take effect.
+    */
+    'denied' => [
+        'Super Admin' => ['shifts.view', 'shifts.manage'],
+    ],
+
+    /*
+    |--------------------------------------------------------------------------
     | Role -> Data Scope
     |--------------------------------------------------------------------------
     | global : all tenants and plants under DMARMS

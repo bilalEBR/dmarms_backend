@@ -33,6 +33,7 @@ class PermissionsSeeder extends Seeder
             ]);
 
             $names = $granted === '*' ? $permissions : $granted;
+            $names = array_values(array_diff($names, config("access.denied.{$roleName}", [])));
 
             $role->syncPermissions($names);
         }
