@@ -17,7 +17,7 @@ class UserController extends Controller
 {
     public function index(Request $request): JsonResponse
     {
-        $query = User::with(['tenant', 'plant', 'roles']);
+        $query = User::with(['tenant', 'plant', 'roles', 'defaultShiftTemplate']);
 
         $tenantId = $request->query('tenant_id');
         if ($this->scopeIsGlobal() && $tenantId) {
@@ -45,19 +45,53 @@ class UserController extends Controller
             $query->whereHas('roles', fn ($builder) => $builder->where('name', $role));
         }
 
-        // Shift roster filters: restrict to staff assigned (or not assigned) on a date.
+        // Effective-shift roster filters: a roster override inside the
+        // date window wins, otherwise the user's active default shift
+        // (Method A baseline) covers them for the same window.
         $workDate = $request->query('work_date');
+        $startDate = $request->query('start_date');
+        $endDate = $request->query('end_date');
         $shiftTemplateId = $request->query('shift_template_id');
         $unassigned = filter_var($request->query('unassigned'), FILTER_VALIDATE_BOOLEAN);
 
-        if ($unassigned && is_string($workDate) && $workDate !== '') {
-            $query->whereDoesntHave('shiftSchedules', fn ($builder) => $builder->whereDate('work_date', $workDate));
-        } elseif ($shiftTemplateId) {
-            $query->whereHas('shiftSchedules', function ($builder) use ($shiftTemplateId, $workDate) {
-                $builder->where('shift_template_id', $shiftTemplateId);
-                if (is_string($workDate) && $workDate !== '') {
-                    $builder->whereDate('work_date', $workDate);
+        $hasDate = is_string($workDate) && $workDate !== '';
+        $hasRange = (is_string($startDate) && $startDate !== '')
+            || (is_string($endDate) && $endDate !== '');
+
+        // Constrains a shiftSchedules relation to the requested date/window.
+        $withinWindow = function ($builder) use ($hasDate, $hasRange, $workDate, $startDate, $endDate) {
+            if ($hasDate) {
+                $builder->whereDate('work_date', $workDate);
+            } elseif ($hasRange) {
+                if (is_string($startDate) && $startDate !== '') {
+                    $builder->where('work_date', '>=', $startDate);
                 }
+                if (is_string($endDate) && $endDate !== '') {
+                    $builder->where('work_date', '<=', $endDate);
+                }
+            }
+
+            return $builder;
+        };
+
+        if ($unassigned) {
+            // No override in the window and no active default baseline.
+            $query->whereDoesntHave('shiftSchedules', fn ($builder) => $withinWindow($builder))
+                ->where(function ($builder) {
+                    $builder->whereNull('default_shift_template_id')
+                        ->orWhereDoesntHave('defaultShiftTemplate', fn ($template) => $template->where('is_active', true));
+                });
+        } elseif ($shiftTemplateId) {
+            $query->where(function ($builder) use ($shiftTemplateId, $withinWindow) {
+                $builder->whereHas('shiftSchedules', function ($nested) use ($shiftTemplateId, $withinWindow) {
+                    $nested->where('shift_template_id', $shiftTemplateId);
+                    $withinWindow($nested);
+                })
+                ->orWhere(function ($nested) use ($shiftTemplateId, $withinWindow) {
+                    $nested->whereDoesntHave('shiftSchedules', fn ($window) => $withinWindow($window))
+                        ->where('default_shift_template_id', $shiftTemplateId)
+                        ->whereHas('defaultShiftTemplate', fn ($template) => $template->where('is_active', true));
+                });
             });
         }
 
@@ -80,6 +114,13 @@ class UserController extends Controller
             'tenant' => $user->tenant ? ['id' => $user->tenant->id, 'name' => $user->tenant->company_name] : null,
             'plant' => $user->plant ? ['id' => $user->plant->id, 'name' => $user->plant->plant_name] : null,
             'roles' => $user->roles->map(fn ($role) => ['id' => $role->id, 'name' => $role->name])->values(),
+            'default_shift_template' => $user->defaultShiftTemplate ? [
+                'id' => $user->defaultShiftTemplate->id,
+                'shift_name' => $user->defaultShiftTemplate->shift_name,
+                'start_time' => $user->defaultShiftTemplate->start_time,
+                'end_time' => $user->defaultShiftTemplate->end_time,
+                'is_active' => $user->defaultShiftTemplate->is_active,
+            ] : null,
         ]);
 
         return response()->json([

@@ -7,8 +7,11 @@ use App\Http\Controllers\Controller;
 use App\Modules\Auth\Models\ShiftTemplate;
 use App\Modules\Auth\Models\User;
 use App\Modules\Auth\Models\UserShiftSchedule;
+use App\Modules\Auth\Services\ShiftResolutionService;
 use Illuminate\Http\Request;
 use Illuminate\Http\JsonResponse;
+use Illuminate\Support\Carbon;
+use Illuminate\Support\Facades\DB;
 
 class UserShiftScheduleController extends Controller
 {
@@ -16,14 +19,116 @@ class UserShiftScheduleController extends Controller
     {
         $query = UserShiftSchedule::with(['user', 'shiftTemplate']);
 
+        // Single day (work_date) or a week/date range (start_date/end_date).
         $workDate = $request->query('work_date');
+        $startDate = $request->query('start_date');
+        $endDate = $request->query('end_date');
+
         if (is_string($workDate) && $workDate !== '') {
             $query->where('work_date', $workDate);
+        } else {
+            if (is_string($startDate) && $startDate !== '') {
+                $query->where('work_date', '>=', $startDate);
+            }
+            if (is_string($endDate) && $endDate !== '') {
+                $query->where('work_date', '<=', $endDate);
+            }
         }
 
         $assignments = $query->orderBy('work_date')->orderBy('id')->get();
 
         return response()->json(['status' => 'success', 'data' => $assignments]);
+    }
+
+    /**
+     * Who is on duty at a given instant (default: now), plant-scoped by
+     * the caller's data scope. Feeds future work-order auto-assignment.
+     */
+    public function onDuty(Request $request): JsonResponse
+    {
+        $validated = $request->validate([
+            'at' => ['nullable', 'date'],
+            'plant_id' => ['nullable', 'integer', 'exists:org_plants,id'],
+        ]);
+
+        $scope = $this->scope();
+        $plantId = $scope->plantId ?: ($validated['plant_id'] ?? null);
+        $at = isset($validated['at']) ? Carbon::parse($validated['at']) : Carbon::now();
+
+        $service = app(ShiftResolutionService::class);
+        $userIds = $service->onDutyUserIdsAt($at, $plantId);
+
+        $users = User::with('roles')
+            ->whereIn('id', $userIds)
+            ->orderBy('name')
+            ->get()
+            ->map(fn (User $user) => [
+                'id' => $user->id,
+                'name' => $user->name,
+                'roles' => $user->roles->map(fn ($role) => $role->name)->values(),
+            ]);
+
+        return response()->json([
+            'status' => 'success',
+            'data' => [
+                'at' => $at->toDateTimeString(),
+                'plant_id' => $plantId,
+                'users' => $users,
+            ],
+        ]);
+    }
+
+    /**
+     * Replace the target week's roster with the source week's, shifted
+     * by exactly +7 days. One transaction so the target week is never
+     * left half-copied.
+     */
+    public function copyWeek(Request $request): JsonResponse
+    {
+        $validated = $request->validate([
+            'from_week_start' => ['required', 'date'],
+            'to_week_start' => ['required', 'date'],
+            'plant_id' => ['nullable', 'integer', 'exists:org_plants,id'],
+        ]);
+
+        $scope = $this->scope();
+        $plantId = $scope->plantId ?: ($validated['plant_id'] ?? null);
+
+        $from = Carbon::parse($validated['from_week_start'])->startOfWeek(Carbon::MONDAY);
+        $to = Carbon::parse($validated['to_week_start'])->startOfWeek(Carbon::MONDAY);
+        $fromEnd = $from->copy()->addDays(6);
+        $toEnd = $to->copy()->addDays(6);
+
+        [$copied, $replaced] = DB::transaction(function () use ($from, $fromEnd, $to, $toEnd, $plantId) {
+            $inPlant = fn () => UserShiftSchedule::query()
+                ->when($plantId, fn ($query) => $query->where('plant_id', $plantId));
+
+            $source = $inPlant()->whereBetween('work_date', [$from->toDateString(), $fromEnd->toDateString()])->get();
+            $replaced = $inPlant()->whereBetween('work_date', [$to->toDateString(), $toEnd->toDateString()])->delete();
+
+            foreach ($source as $row) {
+                UserShiftSchedule::create([
+                    'tenant_id' => $row->tenant_id,
+                    'plant_id' => $row->plant_id,
+                    'user_id' => $row->user_id,
+                    'shift_template_id' => $row->shift_template_id,
+                    'work_date' => Carbon::parse($row->work_date)->addDays(7)->toDateString(),
+                ]);
+            }
+
+            return [$source->count(), $replaced];
+        });
+
+        return response()->json([
+            'status' => 'success',
+            'message' => "Week copied: {$copied} assignments in, {$replaced} replaced.",
+            'data' => [
+                'from_week_start' => $from->toDateString(),
+                'to_week_start' => $to->toDateString(),
+                'copied' => $copied,
+                'replaced' => $replaced,
+            ],
+        ]);
     }
 
     public function store(Request $request): JsonResponse
