@@ -35,7 +35,11 @@ Route::middleware('auth:sanctum')->group(function () {
 
     Route::get('/shift-assignments', [UserShiftScheduleController::class, 'index'])
         ->middleware('permission:shifts.view');
+    Route::get('/shift-assignments/on-duty', [UserShiftScheduleController::class, 'onDuty'])
+        ->middleware('permission:shifts.view');
     Route::post('/shift-assignments', [UserShiftScheduleController::class, 'store'])
+        ->middleware('permission:shifts.manage');
+    Route::post('/shift-assignments/copy-week', [UserShiftScheduleController::class, 'copyWeek'])
         ->middleware('permission:shifts.manage');
     Route::delete('/shift-assignments/{assignment}', [UserShiftScheduleController::class, 'destroy'])
         ->middleware('permission:shifts.manage');
