@@ -15,6 +15,12 @@ class Plant extends Model
     protected $table = 'org_plants';
     protected $fillable = ['tenant_id', 'city_id', 'plant_name', 'code', 'is_active'];
 
+    /** A plant row is identified by its own primary key. */
+    protected static function plantScopeColumn(): string
+    {
+        return 'id';
+    }
+
     public function tenant(): BelongsTo
     {
         return $this->belongsTo(Tenant::class);

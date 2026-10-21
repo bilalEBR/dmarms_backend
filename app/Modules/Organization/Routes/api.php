@@ -17,9 +17,25 @@ Route::middleware('auth:sanctum')->group(function () {
         Route::get('/plants', [PlantController::class, 'index']);
         Route::get('/plants/manage', [PlantController::class, 'manage']);
         Route::get('/plants/{id}', [PlantController::class, 'show'])->whereNumber('id');
+    });
+
+    // Department read access
+    Route::middleware('permission:departments.view')->group(function () {
         Route::get('/departments', [DepartmentController::class, 'index']);
         Route::get('/plants/{plantId}/departments', [DepartmentController::class, 'byPlant']);
     });
+
+    // Department administration — Plant Manager
+    Route::post('/departments', [DepartmentController::class, 'store'])
+        ->middleware('permission:departments.create');
+
+    Route::put('/departments/{id}', [DepartmentController::class, 'update'])
+        ->whereNumber('id')
+        ->middleware('permission:departments.update');
+
+    Route::delete('/departments/{id}', [DepartmentController::class, 'destroy'])
+        ->whereNumber('id')
+        ->middleware('permission:departments.delete');
 
     // Plant (branch) administration — Company Manager & Super Admin
     Route::post('/plants', [PlantController::class, 'store'])
@@ -40,6 +56,18 @@ Route::middleware('auth:sanctum')->group(function () {
             ->whereNumber('id')
             ->whereNumber('managerId');
     });
+
+    // City administration — Super Admin only
+    Route::post('/cities', [CityController::class, 'store'])
+        ->middleware('permission:cities.create');
+
+    Route::put('/cities/{id}', [CityController::class, 'update'])
+        ->whereNumber('id')
+        ->middleware('permission:cities.update');
+
+    Route::delete('/cities/{id}', [CityController::class, 'destroy'])
+        ->whereNumber('id')
+        ->middleware('permission:cities.delete');
 
     // Company (Tenant) administration — Super Admin only
     Route::middleware('permission:companies.view')->group(function () {
