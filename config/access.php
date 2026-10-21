@@ -22,136 +22,209 @@ return [
     | here before they can be granted to a role or enforced by middleware.
     */
     'permissions' => [
-        // Organization
-        'organization.view',
-        'organization.manage',
+        // Companies (multi-tenant)
+        'companies.view',
+        'companies.create',
+        'companies.update',
+        'companies.delete',
 
-        // Assets
-        'assets.view',
-        'assets.manage',
+        // Plants / branches
+        'plants.view',
+        'plants.create',
+        'plants.update',
+        'plants.delete',
 
-        // Inventory
-        'inventory.view',
-        'inventory.manage',
+        // Users & roles
+        'users.view',
+        'users.create',
+        'users.update',
+        'users.delete',
+        'roles.assign',
 
-        // Maintenance
-        'maintenance.view',
-        'maintenance.assign',
-        'maintenance.approve',
-        'maintenance.verify',
-        'maintenance.close',
-        'maintenance.log',
-        'maintenance.report',
-
-        // Forecasting (Forex risk / import planning)
-        'forecasting.view',
-
-        // Reports & Analytics
-        'reports.view',
-        'reports.export',
-
-        // Administration
-        'admin.users.manage',
-        'admin.settings.manage',
-        'admin.tenants.manage',
-
-        // Shifts (workforce scheduling)
+        // Shifts & workforce scheduling
         'shifts.view',
-        'shifts.manage',
+        'shifts.create',
+        'shifts.update',
+        'shifts.delete',
+        'shifts.assign',
 
-        // Procurement
+        // Assets & QR identification
+        'assets.view',
+        'assets.create',
+        'assets.update',
+        'assets.delete',
+        'assets.qr.generate',
+
+        // Faults & downtime tracking
+        'faults.view',
+        'faults.add',
+        'faults.update',
+        'faults.delete',
+        'faults.report',
+
+        // Work order lifecycle & dispatching
+        'work_orders.view',
+        'work_orders.create',
+        'work_orders.assign',
+        'work_orders.accept',
+        'work_orders.update_status',
+        'work_orders.reopen',
+        'work_orders.close',
+
+        // Repair logs & dual-gate validation
+        'repair_logs.create',
+        'repair_logs.attach_media',
+        'repair_logs.approve',
+        'repair_logs.verify',
+
+        // Preventive maintenance (PM schedules)
+        'pm_schedules.view',
+        'pm_schedules.create',
+        'pm_schedules.update',
+        'pm_schedules.delete',
+
+        // Inventory & spare parts
+        'inventory.view',
+        'inventory.create',
+        'inventory.update',
+        'inventory.delete',
+        'inventory.transact',
+        'inventory.buffer.set',
+
+        // Procurement & Forex mitigation
         'procurement.request',
+        'procurement.approve',
+
+        // Forecasting, analytics & reporting
+        'forecasting.view',
+        'analytics.kpi.view',
+        'analytics.cost.view',
+        'reports.export',
     ],
 
     /*
     |--------------------------------------------------------------------------
     | Role -> Permission Matrix
     |--------------------------------------------------------------------------
-    | A value of '*' grants every permission in the catalog above.
-    | Anything not listed is treated as NOT granted.
+    | Each role lists its permissions explicitly. Anything not listed is
+    | treated as NOT granted.
     */
     'roles' => [
-        'Super Admin' => '*',
+        // Platform infrastructure only — cross-tenant.
+        'Super Admin' => [
+            'companies.view',
+            'companies.create',
+            'companies.update',
+            'companies.delete',
+            'users.view',
+            'users.create',
+            'users.update',
+            'users.delete',
+            'roles.assign',
+            'reports.export',
+        ],
 
         'Company Manager' => [
-            'organization.view',
-            'organization.manage',
+            'plants.view',
+            'plants.create',
+            'plants.update',
+            'plants.delete',
+            'users.view',
+            'users.create',
+            'users.update',
+            'users.delete',
+            'roles.assign',
             'assets.view',
-            'inventory.view',
-            'maintenance.view',
+            'work_orders.view',
             'forecasting.view',
-            'reports.view',
+            'analytics.kpi.view',
+            'analytics.cost.view',
             'reports.export',
-            'admin.users.manage',
         ],
 
         'Plant Manager' => [
-            'organization.view',
-            'assets.view',
-            'inventory.view',
-            'inventory.manage',
-            'maintenance.view',
-            'maintenance.approve',
-            'forecasting.view',
-            'reports.view',
-            'reports.export',
-            'admin.users.manage',
+            'plants.view',
+            'users.view',
+            'users.create',
+            'users.update',
+            'users.delete',
+            'roles.assign',
             'shifts.view',
-            'shifts.manage',
-            'procurement.request',
+            'shifts.create',
+            'shifts.update',
+            'shifts.delete',
+            'shifts.assign',
+            'assets.view',
+            'faults.view',
+            'work_orders.view',
+            'pm_schedules.view',
+            'inventory.view',
+            'procurement.approve',
+            'forecasting.view',
+            'analytics.kpi.view',
+            'analytics.cost.view',
+            'reports.export',
         ],
 
         'Technical Manager' => [
-            'organization.view',
+            'shifts.view',
             'assets.view',
-            'assets.manage',
+            'assets.create',
+            'assets.update',
+            'assets.delete',
+            'assets.qr.generate',
+            'faults.view',
+            'faults.add',
+            'faults.update',
+            'faults.delete',
+            'work_orders.view',
+            'work_orders.create',
+            'work_orders.assign',
+            'work_orders.reopen',
+            'work_orders.close',
+            'repair_logs.approve',
+            'pm_schedules.view',
+            'pm_schedules.create',
+            'pm_schedules.update',
+            'pm_schedules.delete',
             'inventory.view',
-            'maintenance.view',
-            'maintenance.assign',
-            'maintenance.approve',
-            'maintenance.close',
-            'maintenance.log',
-            'forecasting.view',
-            'reports.view',
+            'analytics.kpi.view',
+            'analytics.cost.view',
             'reports.export',
         ],
 
         'Store Officer' => [
-            'organization.view',
-            'assets.view',
             'inventory.view',
-            'inventory.manage',
-            'maintenance.view',
-            'forecasting.view',
-            'reports.view',
+            'inventory.create',
+            'inventory.update',
+            'inventory.delete',
+            'inventory.transact',
+            'inventory.buffer.set',
             'procurement.request',
+            'forecasting.view',
         ],
 
         'Technician' => [
+            'shifts.view',
             'assets.view',
+            'faults.view',
+            'work_orders.view',
+            'work_orders.accept',
+            'work_orders.update_status',
+            'repair_logs.create',
+            'repair_logs.attach_media',
+            'pm_schedules.view',
             'inventory.view',
-            'maintenance.view',
-            'maintenance.log',
+            'inventory.transact',
         ],
 
         'Production Operator' => [
             'assets.view',
-            'maintenance.view',
-            'maintenance.report',
-            'maintenance.verify',
+            'faults.view',
+            'faults.report',
+            'work_orders.view',
+            'repair_logs.verify',
         ],
-    ],
-
-    /*
-    |--------------------------------------------------------------------------
-    | Role -> Denied Permissions
-    |--------------------------------------------------------------------------
-    | Subtracted from a role's resolved grants. Lets a '*' superuser role opt
-    | out of individual capabilities without enumerating the whole catalog.
-    | Applied by PermissionsSeeder; re-seed for changes to take effect.
-    */
-    'denied' => [
-        'Super Admin' => ['shifts.view', 'shifts.manage'],
     ],
 
     /*
