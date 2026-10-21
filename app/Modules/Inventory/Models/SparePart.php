@@ -20,7 +20,7 @@ class SparePart extends Model
         'plant_id',
         'part_name',
         'part_number',
-        'category',
+        'spare_part_category_id',
         'stock_quantity',
         'minimum_stock_level',
         'unit_cost',
@@ -41,6 +41,11 @@ class SparePart extends Model
     public function plant(): BelongsTo
     {
         return $this->belongsTo(Plant::class, 'plant_id');
+    }
+
+    public function category(): BelongsTo
+    {
+        return $this->belongsTo(SparePartCategory::class, 'spare_part_category_id');
     }
 
     public function transactions(): HasMany

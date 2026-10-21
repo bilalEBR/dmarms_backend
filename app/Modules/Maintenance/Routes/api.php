@@ -13,6 +13,12 @@ Route::middleware('auth:sanctum')->group(function () {
         ->middleware('permission:faults.view');
     Route::post('/fault-categories', [FaultCategoryController::class, 'store'])
         ->middleware('permission:faults.add');
+    Route::put('/fault-categories/{id}', [FaultCategoryController::class, 'update'])
+        ->whereNumber('id')
+        ->middleware('permission:faults.update');
+    Route::delete('/fault-categories/{id}', [FaultCategoryController::class, 'destroy'])
+        ->whereNumber('id')
+        ->middleware('permission:faults.delete');
 
     // Work orders (read)
     Route::get('/work-orders', [WorkOrderController::class, 'index'])

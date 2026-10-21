@@ -186,6 +186,8 @@ return [
         ],
 
         'Technical Manager' => [
+            'departments.view',
+            'users.view',
             'shifts.view',
             'assets.view',
             'assets.create',
