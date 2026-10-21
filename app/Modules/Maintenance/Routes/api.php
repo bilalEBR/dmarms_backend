@@ -8,29 +8,33 @@ use App\Modules\Maintenance\Controllers\PreventiveScheduleController;
 
 // 🔒 All Maintenance, Work Orders, & Dual-Gate Approvals require authentication
 Route::middleware('auth:sanctum')->group(function () {
-    // Read
-    Route::middleware('permission:maintenance.view')->group(function () {
-        Route::get('/fault-categories', [FaultCategoryController::class, 'index']);
-        Route::get('/work-orders', [WorkOrderController::class, 'index']);
-        Route::get('/work-orders/{id}', [WorkOrderController::class, 'show']);
-        Route::get('/preventive-schedules', [PreventiveScheduleController::class, 'index']);
-    });
+    // Fault taxonomy
+    Route::get('/fault-categories', [FaultCategoryController::class, 'index'])
+        ->middleware('permission:faults.view');
+    Route::post('/fault-categories', [FaultCategoryController::class, 'store'])
+        ->middleware('permission:faults.add');
+
+    // Work orders (read)
+    Route::get('/work-orders', [WorkOrderController::class, 'index'])
+        ->middleware('permission:work_orders.view');
+    Route::get('/work-orders/{id}', [WorkOrderController::class, 'show'])
+        ->middleware('permission:work_orders.view');
 
     // Breakdown reporting / work-order creation
     Route::post('/work-orders', [WorkOrderController::class, 'store'])
-        ->middleware('permission:maintenance.report|maintenance.assign');
+        ->middleware('permission:faults.report|work_orders.create');
 
     // Fix-Reports & Dual-Gate Approvals
     Route::post('/repair-logs', [RepairLogController::class, 'store'])
-        ->middleware('permission:maintenance.log');
+        ->middleware('permission:repair_logs.create');
     Route::post('/repair-logs/{id}/verify-operator', [RepairLogController::class, 'verifyOperator'])
-        ->middleware('permission:maintenance.verify');
+        ->middleware('permission:repair_logs.verify');
     Route::post('/repair-logs/{id}/approve-technical', [RepairLogController::class, 'approveTechnical'])
-        ->middleware('permission:maintenance.approve');
+        ->middleware('permission:repair_logs.approve');
 
-    // Maintenance configuration (taxonomy & planning)
-    Route::middleware('permission:maintenance.assign')->group(function () {
-        Route::post('/fault-categories', [FaultCategoryController::class, 'store']);
-        Route::post('/preventive-schedules', [PreventiveScheduleController::class, 'store']);
-    });
+    // Preventive maintenance (PM schedules)
+    Route::get('/preventive-schedules', [PreventiveScheduleController::class, 'index'])
+        ->middleware('permission:pm_schedules.view');
+    Route::post('/preventive-schedules', [PreventiveScheduleController::class, 'store'])
+        ->middleware('permission:pm_schedules.create');
 });

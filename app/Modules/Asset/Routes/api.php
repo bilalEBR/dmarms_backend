@@ -18,7 +18,7 @@ Route::middleware('auth:sanctum')->group(function () {
     });
 
     // Write
-    Route::middleware('permission:assets.manage')->group(function () {
+    Route::middleware('permission:assets.create')->group(function () {
         Route::post('/categories', [AssetCategoryController::class, 'store']);
         Route::post('/items', [AssetController::class, 'store']);
         Route::post('/subsystems', [SubsystemController::class, 'store']);

@@ -15,10 +15,10 @@ Route::middleware('auth:sanctum')->group(function () {
     });
 
     // Write
-    Route::middleware('permission:inventory.manage')->group(function () {
-        Route::post('/spare-parts', [SparePartController::class, 'store']);
-        Route::post('/transactions', [StockTransactionController::class, 'store']);
-    });
+    Route::post('/spare-parts', [SparePartController::class, 'store'])
+        ->middleware('permission:inventory.create');
+    Route::post('/transactions', [StockTransactionController::class, 'store'])
+        ->middleware('permission:inventory.transact');
 
     // Forex Risk Alerts (Forecasting)
     Route::get('/forex-alerts', [SparePartController::class, 'forexAlerts'])
