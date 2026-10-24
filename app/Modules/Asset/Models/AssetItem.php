@@ -9,12 +9,15 @@ use App\Modules\Organization\Models\Tenant;
 use App\Modules\Organization\Models\Plant;
 use App\Modules\Organization\Models\Department;
 use App\Foundation\Tenancy\TenantScoped;
+use App\Foundation\Uploads\HasPublicImage;
 
 class AssetItem extends Model
 {
-    use TenantScoped;
+    use TenantScoped, HasPublicImage;
 
     protected $table = 'asset_items';
+
+    protected $appends = ['image_url'];
 
     protected $fillable = [
         'tenant_id',

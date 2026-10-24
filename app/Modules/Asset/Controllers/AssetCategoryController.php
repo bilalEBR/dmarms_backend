@@ -2,28 +2,114 @@
 
 namespace App\Modules\Asset\Controllers;
 
+use App\Foundation\Tenancy\DataScope;
 use App\Http\Controllers\Controller;
 use App\Modules\Asset\Models\AssetCategory;
-use Illuminate\Http\Request;
+use App\Modules\Asset\Models\AssetItem;
 use Illuminate\Http\JsonResponse;
+use Illuminate\Http\Request;
+use Illuminate\Validation\Rule;
 
 class AssetCategoryController extends Controller
 {
-    public function index(): JsonResponse
+    public function index(Request $request): JsonResponse
     {
-        $categories = AssetCategory::where('is_active', true)->get();
-        return response()->json(['status' => 'success', 'data' => $categories]);
+        $query = AssetCategory::withCount('assets')->orderBy('name');
+
+        if (! $request->boolean('include_inactive')) {
+            $query->where('is_active', true);
+        }
+
+        return response()->json(['status' => 'success', 'data' => $query->get()]);
     }
 
     public function store(Request $request): JsonResponse
     {
+        $scope = $this->scope();
+        $tenantId = $scope->tenantId ?? $request->integer('tenant_id');
+
+        if (! $tenantId) {
+            abort(response()->json([
+                'status' => 'error',
+                'message' => 'A company is required for this category.',
+                'errors' => ['tenant_id' => ['A company is required.']],
+            ], 422));
+        }
+
         $validated = $request->validate([
-            'tenant_id' => 'required|exists:org_tenants,id',
-            'name' => 'required|string|max:255',
-            'description' => 'nullable|string',
+            'name' => [
+                'required',
+                'string',
+                'max:255',
+                Rule::unique('asset_categories', 'name')->where('tenant_id', $tenantId),
+            ],
+            'description' => ['nullable', 'string', 'max:255'],
+            'is_active' => ['boolean'],
         ]);
 
-        $category = AssetCategory::create($validated);
+        $category = AssetCategory::create([
+            'tenant_id' => $tenantId,
+            'name' => $validated['name'],
+            'description' => $validated['description'] ?? null,
+            'is_active' => $validated['is_active'] ?? true,
+        ]);
+
         return response()->json(['status' => 'success', 'data' => $category], 201);
+    }
+
+    public function update(Request $request, int $id): JsonResponse
+    {
+        $category = AssetCategory::findOrFail($id);
+
+        $validated = $request->validate([
+            'name' => [
+                'sometimes',
+                'required',
+                'string',
+                'max:255',
+                Rule::unique('asset_categories', 'name')
+                    ->where('tenant_id', $category->tenant_id)
+                    ->ignore($category->id),
+            ],
+            'description' => ['sometimes', 'nullable', 'string', 'max:255'],
+            'is_active' => ['sometimes', 'boolean'],
+        ]);
+
+        $category->update($validated);
+
+        return response()->json(['status' => 'success', 'data' => $category]);
+    }
+
+    public function destroy(int $id): JsonResponse
+    {
+        $category = AssetCategory::findOrFail($id);
+
+        // Categories are tenant-wide, but a plant-scoped manager only sees
+        // their own assets. Count without the data scope so deleting a
+        // category can never cascade assets in another plant.
+        $assets = AssetItem::withoutGlobalScope('tenant_scope')
+            ->where('asset_category_id', $category->id)
+            ->count();
+
+        if ($assets > 0) {
+            $message = "{$category->name} is still used by {$assets} asset(s). Reassign them before deleting.";
+
+            return response()->json([
+                'status' => 'error',
+                'message' => $message,
+                'errors' => ['category' => [$message]],
+            ], 409);
+        }
+
+        $category->delete();
+
+        return response()->json(['status' => 'success', 'data' => null]);
+    }
+
+    private function scope(): DataScope
+    {
+        return app()->bound(DataScope::class)
+            ? app(DataScope::class)
+            : new DataScope(DataScope::GLOBAL);
     }
 }

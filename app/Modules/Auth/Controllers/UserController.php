@@ -199,6 +199,7 @@ class UserController extends Controller
         }
 
         $this->assertRelationInScope($validated);
+        $this->assertPlantForRole($validated);
 
         $role = $validated['role'];
         unset($validated['role']);
@@ -241,6 +242,8 @@ class UserController extends Controller
         if ($this->scope()->isPlant() && $this->scope()->plantId) {
             $validated['plant_id'] = $this->scope()->plantId;
         }
+
+        $this->assertPlantForRole($validated);
 
         $role = $validated['role'];
         unset($validated['role']);
@@ -299,6 +302,29 @@ class UserController extends Controller
         }
 
         return $assignable;
+    }
+
+    /**
+     * Plant-scope roles must have a plant, otherwise their data scope
+     * silently widens to the whole company.
+     */
+    private function assertPlantForRole(array $validated): void
+    {
+        $role = $validated['role'] ?? null;
+
+        if ($role === null) {
+            return;
+        }
+
+        $scope = config('access.scopes.' . $role, config('access.default_scope', 'plant'));
+
+        if ($scope === 'plant' && empty($validated['plant_id'])) {
+            abort(response()->json([
+                'status' => 'error',
+                'message' => 'A plant is required for this role.',
+                'errors' => ['plant_id' => ['A plant is required for this role.']],
+            ], 422));
+        }
     }
 
     /**

@@ -23,4 +23,31 @@ Route::middleware('auth:sanctum')->group(function () {
         Route::post('/items', [AssetController::class, 'store']);
         Route::post('/subsystems', [SubsystemController::class, 'store']);
     });
+
+    // Asset categories administration
+    Route::put('/categories/{id}', [AssetCategoryController::class, 'update'])
+        ->whereNumber('id')
+        ->middleware('permission:assets.update');
+
+    Route::delete('/categories/{id}', [AssetCategoryController::class, 'destroy'])
+        ->whereNumber('id')
+        ->middleware('permission:assets.delete');
+
+    // Asset administration
+    Route::put('/items/{id}', [AssetController::class, 'update'])
+        ->whereNumber('id')
+        ->middleware('permission:assets.update');
+
+    Route::delete('/items/{id}', [AssetController::class, 'destroy'])
+        ->whereNumber('id')
+        ->middleware('permission:assets.delete');
+
+    // Asset images (multipart)
+    Route::post('/items/{id}/image', [AssetController::class, 'uploadImage'])
+        ->whereNumber('id')
+        ->middleware('permission:assets.update');
+
+    Route::delete('/items/{id}/image', [AssetController::class, 'removeImage'])
+        ->whereNumber('id')
+        ->middleware('permission:assets.update');
 });

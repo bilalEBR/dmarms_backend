@@ -14,40 +14,61 @@ class StockTransactionController extends Controller
     public function index(): JsonResponse
     {
         $transactions = StockTransaction::with(['sparePart', 'user'])->latest()->get();
+
         return response()->json(['status' => 'success', 'data' => $transactions]);
     }
 
     /**
-     * Record Stock-In or Stock-Out & Update Spare Part Quantity atomically
+     * Record Stock-In or Stock-Out and update the spare part quantity atomically.
+     * Tenant and plant always come from the part so a caller cannot write
+     * movement history into another plant's ledger.
      */
     public function store(Request $request): JsonResponse
     {
         $validated = $request->validate([
-            'tenant_id' => 'required|exists:org_tenants,id',
-            'plant_id' => 'required|exists:org_plants,id',
-            'spare_part_id' => 'required|exists:inv_spare_parts,id',
-            'transaction_type' => 'required|in:Stock-In,Stock-Out,Adjustment',
-            'quantity' => 'required|integer|min:1',
-            'reference_note' => 'nullable|string',
+            'spare_part_id' => ['required', 'integer'],
+            'transaction_type' => ['required', 'in:Stock-In,Stock-Out,Adjustment'],
+            'quantity' => ['required', 'integer', 'min:1'],
+            'reference_note' => ['nullable', 'string', 'max:1000'],
         ]);
 
         $transaction = DB::transaction(function () use ($validated, $request) {
-            $part = SparePart::findOrFail($validated['spare_part_id']);
+            $part = SparePart::lockForUpdate()->findOrFail($validated['spare_part_id']);
+
+            if (
+                $validated['transaction_type'] === 'Stock-Out'
+                && $part->stock_quantity < $validated['quantity']
+            ) {
+                abort(response()->json([
+                    'status' => 'error',
+                    'message' => 'Insufficient warehouse stock available.',
+                    'errors' => ['quantity' => ['Insufficient warehouse stock available.']],
+                ], 422));
+            }
 
             if ($validated['transaction_type'] === 'Stock-Out') {
-                if ($part->stock_quantity < $validated['quantity']) {
-                    throw new \Exception('Insufficient warehouse stock available.');
-                }
                 $part->decrement('stock_quantity', $validated['quantity']);
             } elseif ($validated['transaction_type'] === 'Stock-In') {
                 $part->increment('stock_quantity', $validated['quantity']);
             }
 
-            $validated['user_id'] = $request->user()?->id;
-
-            return StockTransaction::create($validated);
+            return StockTransaction::create([
+                'tenant_id' => $part->tenant_id,
+                'plant_id' => $part->plant_id,
+                'spare_part_id' => $part->id,
+                'user_id' => $request->user()->id,
+                'transaction_type' => $validated['transaction_type'],
+                'quantity' => $validated['quantity'],
+                'reference_note' => $validated['reference_note'] ?? null,
+            ]);
         });
 
-        return response()->json(['status' => 'success', 'data' => $transaction], 201);
+        $transaction->load(['sparePart', 'user']);
+
+        return response()->json([
+            'status' => 'success',
+            'message' => 'Stock movement recorded successfully.',
+            'data' => $transaction,
+        ], 201);
     }
 }

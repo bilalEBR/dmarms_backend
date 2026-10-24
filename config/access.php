@@ -28,6 +28,18 @@ return [
         'companies.update',
         'companies.delete',
 
+        // Cities (platform reference data)
+        'cities.view',
+        'cities.create',
+        'cities.update',
+        'cities.delete',
+
+        // Departments (plant structure)
+        'departments.view',
+        'departments.create',
+        'departments.update',
+        'departments.delete',
+
         // Plants / branches
         'plants.view',
         'plants.create',
@@ -116,6 +128,10 @@ return [
             'companies.create',
             'companies.update',
             'companies.delete',
+            'cities.view',
+            'cities.create',
+            'cities.update',
+            'cities.delete',
             'users.view',
             'users.create',
             'users.update',
@@ -143,7 +159,10 @@ return [
         ],
 
         'Plant Manager' => [
-            'plants.view',
+            'departments.view',
+            'departments.create',
+            'departments.update',
+            'departments.delete',
             'users.view',
             'users.create',
             'users.update',
@@ -167,6 +186,8 @@ return [
         ],
 
         'Technical Manager' => [
+            'departments.view',
+            'users.view',
             'shifts.view',
             'assets.view',
             'assets.create',
