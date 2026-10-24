@@ -34,10 +34,7 @@ class SparePartController extends Controller
             ->orderBy('part_name');
 
         if ($search = trim((string) $request->query('search', ''))) {
-            $query->where(function ($builder) use ($search): void {
-                $builder->where('part_name', 'like', "%{$search}%")
-                    ->orWhere('part_number', 'like', "%{$search}%");
-            });
+            $query->where('part_name', 'like', "%{$search}%");
         }
 
         if ($request->filled('spare_part_category_id')) {
@@ -80,7 +77,6 @@ class SparePartController extends Controller
                 return [
                     'id' => $part->id,
                     'part_name' => $part->part_name,
-                    'part_number' => $part->part_number,
                     'current_stock' => $part->stock_quantity,
                     'minimum_stock_level' => $part->minimum_stock_level,
                     'lead_time_months' => $part->lead_time_months,
@@ -103,7 +99,6 @@ class SparePartController extends Controller
 
         $rules = [
             'part_name' => ['required', 'string', 'max:255'],
-            'part_number' => ['required', 'string', 'max:255'],
             'spare_part_category_id' => ['required', 'integer'],
             'stock_quantity' => ['required', 'integer', 'min:0'],
             'minimum_stock_level' => ['required', 'integer', 'min:0'],
@@ -122,14 +117,6 @@ class SparePartController extends Controller
         $tenantId = (int) ($scope->tenantId ?? $plant->tenant_id);
 
         $request->validate([
-            'part_number' => [
-                'required',
-                'string',
-                'max:255',
-                Rule::unique('inv_spare_parts', 'part_number')
-                    ->where('tenant_id', $tenantId)
-                    ->where('plant_id', $plant->id),
-            ],
             'spare_part_category_id' => [
                 'required',
                 'integer',
@@ -149,7 +136,6 @@ class SparePartController extends Controller
             'tenant_id' => $tenantId,
             'plant_id' => $plant->id,
             'part_name' => $validated['part_name'],
-            'part_number' => $validated['part_number'],
             'spare_part_category_id' => $category->id,
             'stock_quantity' => $validated['stock_quantity'],
             'minimum_stock_level' => $validated['minimum_stock_level'],
@@ -173,16 +159,6 @@ class SparePartController extends Controller
 
         $validated = $request->validate([
             'part_name' => ['sometimes', 'required', 'string', 'max:255'],
-            'part_number' => [
-                'sometimes',
-                'required',
-                'string',
-                'max:255',
-                Rule::unique('inv_spare_parts', 'part_number')
-                    ->where('tenant_id', $part->tenant_id)
-                    ->where('plant_id', $part->plant_id)
-                    ->ignore($part->id),
-            ],
             'spare_part_category_id' => ['sometimes', 'required', 'integer'],
             'unit_cost' => ['sometimes', 'required', 'numeric', 'min:0'],
             'is_imported' => ['sometimes', 'boolean'],

@@ -32,7 +32,6 @@ class InventoryDatabaseSeeder extends Seeder
             'tenant_id' => $tenant->id,
             'plant_id' => $plant->id,
             'part_name' => 'Hydraulic Valve O-Ring Seal 50mm',
-            'part_number' => 'SP-HYD-9901',
             'spare_part_category_id' => $hydraulic->id,
             'stock_quantity' => 2,            // 🔴 Low Stock (Threshold is 10)
             'minimum_stock_level' => 10,
@@ -46,7 +45,6 @@ class InventoryDatabaseSeeder extends Seeder
             'tenant_id' => $tenant->id,
             'plant_id' => $plant->id,
             'part_name' => 'Siemens 55KW Motor Carbon Brushes',
-            'part_number' => 'SP-ELEC-4410',
             'spare_part_category_id' => $electrical->id,
             'stock_quantity' => 25,           // 🟢 Healthy Stock
             'minimum_stock_level' => 5,

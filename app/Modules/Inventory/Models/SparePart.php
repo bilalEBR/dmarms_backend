@@ -19,7 +19,6 @@ class SparePart extends Model
         'tenant_id',
         'plant_id',
         'part_name',
-        'part_number',
         'spare_part_category_id',
         'stock_quantity',
         'minimum_stock_level',
