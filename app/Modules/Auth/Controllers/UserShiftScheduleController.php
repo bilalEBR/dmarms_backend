@@ -15,6 +15,28 @@ use Illuminate\Support\Facades\DB;
 
 class UserShiftScheduleController extends Controller
 {
+    /**
+     * The authenticated user's own assignment for a single day. This is
+     * intentionally permission-free beyond auth:sanctum so every role can
+     * see their own shift without exposing the plant roster.
+     */
+    public function me(Request $request): JsonResponse
+    {
+        $validated = $request->validate([
+            'work_date' => ['nullable', 'date'],
+        ]);
+
+        $workDate = $validated['work_date'] ?? Carbon::today()->toDateString();
+
+        $assignments = UserShiftSchedule::with('shiftTemplate')
+            ->where('user_id', $request->user()->id)
+            ->where('work_date', $workDate)
+            ->orderBy('id')
+            ->get();
+
+        return response()->json(['status' => 'success', 'data' => $assignments]);
+    }
+
     public function index(Request $request): JsonResponse
     {
         $query = UserShiftSchedule::with(['user', 'shiftTemplate']);

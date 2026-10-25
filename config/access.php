@@ -132,6 +132,7 @@ return [
             'cities.create',
             'cities.update',
             'cities.delete',
+            'plants.view',
             'users.view',
             'users.create',
             'users.update',

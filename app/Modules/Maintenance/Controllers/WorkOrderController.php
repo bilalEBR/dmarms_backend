@@ -9,17 +9,44 @@ use App\Modules\Asset\Models\AssetItem;
 use Illuminate\Http\Request;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Support\Str;
+use Illuminate\Validation\Rule;
 use Carbon\Carbon;
 
 class WorkOrderController extends Controller
 {
-    public function index(): JsonResponse
+    public function index(Request $request): JsonResponse
     {
-        $workOrders = WorkOrder::with(['assetItem', 'faultCategory', 'reportedBy', 'assignedTech', 'repairLog'])
-            ->latest()
-            ->get();
+        $filters = $request->validate([
+            'assigned_tech_id' => ['nullable', 'integer', 'exists:auth_users,id'],
+            'reported_by_user_id' => ['nullable', 'integer', 'exists:auth_users,id'],
+            'status' => ['nullable', Rule::in(['Pending', 'In-Progress', 'Completed', 'Rejected'])],
+            'priority' => ['nullable', Rule::in(['Critical', 'High', 'Medium', 'Low'])],
+            'type' => ['nullable', Rule::in(['Corrective_Breakdown', 'Preventive_Scheduled'])],
+            'asset_item_id' => ['nullable', 'integer', 'exists:asset_items,id'],
+            'fault_category_id' => ['nullable', 'integer', 'exists:maint_fault_categories,id'],
+        ]);
 
-        return response()->json(['status' => 'success', 'data' => $workOrders]);
+        $query = WorkOrder::with(['assetItem', 'faultCategory', 'reportedBy', 'assignedTech', 'repairLog'])
+            ->latest();
+
+        foreach ([
+            'assigned_tech_id',
+            'reported_by_user_id',
+            'status',
+            'priority',
+            'type',
+            'asset_item_id',
+            'fault_category_id',
+        ] as $field) {
+            if (array_key_exists($field, $filters) && $filters[$field] !== null) {
+                $query->where($field, $filters[$field]);
+            }
+        }
+
+        return response()->json([
+            'status' => 'success',
+            'data' => $query->get(),
+        ]);
     }
 
     public function show(int $id): JsonResponse
