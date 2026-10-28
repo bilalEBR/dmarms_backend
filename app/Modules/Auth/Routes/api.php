@@ -14,6 +14,9 @@ Route::middleware('auth:sanctum')->group(function () {
     Route::get('/me', [AuthController::class, 'me']);
     Route::post('/logout', [AuthController::class, 'logout']);
 
+    // Self-service schedule lookup: any authenticated user can read their own shift.
+    Route::get('/me/shift', [UserShiftScheduleController::class, 'me']);
+
     // User Management
     Route::get('/users', [UserController::class, 'index'])
         ->middleware('permission:users.view');

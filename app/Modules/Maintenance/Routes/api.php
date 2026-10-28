@@ -2,11 +2,11 @@
 
 use Illuminate\Support\Facades\Route;
 use App\Modules\Maintenance\Controllers\FaultCategoryController;
-use App\Modules\Maintenance\Controllers\WorkOrderController;
-use App\Modules\Maintenance\Controllers\RepairLogController;
+use App\Modules\Maintenance\Controllers\MaintenanceUploadController;
 use App\Modules\Maintenance\Controllers\PreventiveScheduleController;
+use App\Modules\Maintenance\Controllers\RepairLogController;
+use App\Modules\Maintenance\Controllers\WorkOrderController;
 
-// 🔒 All Maintenance, Work Orders, & Dual-Gate Approvals require authentication
 Route::middleware('auth:sanctum')->group(function () {
     // Fault taxonomy
     Route::get('/fault-categories', [FaultCategoryController::class, 'index'])
@@ -23,20 +23,78 @@ Route::middleware('auth:sanctum')->group(function () {
     // Work orders (read)
     Route::get('/work-orders', [WorkOrderController::class, 'index'])
         ->middleware('permission:work_orders.view');
+    Route::get('/work-orders/assignment-suggestions', [WorkOrderController::class, 'assignmentSuggestions'])
+        ->middleware(['permission:work_orders.assign', 'role:Technical Manager']);
     Route::get('/work-orders/{id}', [WorkOrderController::class, 'show'])
+        ->whereNumber('id')
         ->middleware('permission:work_orders.view');
 
-    // Breakdown reporting / work-order creation
+    // Production Operator breakdown reporting
     Route::post('/work-orders', [WorkOrderController::class, 'store'])
-        ->middleware('permission:faults.report|work_orders.create');
+        ->middleware('permission:faults.report');
 
-    // Fix-Reports & Dual-Gate Approvals
+    // Technical Manager manual work order
+    Route::post('/work-orders/manual', [WorkOrderController::class, 'storeManual'])
+        ->middleware(['permission:work_orders.create', 'role:Technical Manager']);
+
+    // Dispatch + technician lifecycle
+    Route::post('/work-orders/{id}/assign', [WorkOrderController::class, 'assign'])
+        ->whereNumber('id')
+        ->middleware(['permission:work_orders.assign', 'role:Technical Manager']);
+    Route::post('/work-orders/{id}/accept', [WorkOrderController::class, 'accept'])
+        ->whereNumber('id')
+        ->middleware('permission:work_orders.accept');
+    Route::post('/work-orders/{id}/start', [WorkOrderController::class, 'start'])
+        ->whereNumber('id')
+        ->middleware('permission:work_orders.update_status');
+    Route::post('/work-orders/{id}/handover', [WorkOrderController::class, 'handover'])
+        ->whereNumber('id')
+        ->middleware('permission:work_orders.update_status');
+
+    // Parallel gates, closure, and explicit reopen
+    Route::post('/work-orders/{id}/verify-production', [WorkOrderController::class, 'verifyProduction'])
+        ->whereNumber('id')
+        ->middleware('permission:repair_logs.verify');
+    Route::post('/work-orders/{id}/close', [WorkOrderController::class, 'close'])
+        ->whereNumber('id')
+        ->middleware(['permission:work_orders.close', 'role:Technical Manager']);
+    Route::post('/work-orders/{id}/reopen', [WorkOrderController::class, 'reopen'])
+        ->whereNumber('id')
+        ->middleware(['permission:work_orders.reopen', 'role:Technical Manager']);
+    Route::post('/work-orders/{id}/cancel', [WorkOrderController::class, 'cancel'])
+        ->whereNumber('id')
+        ->middleware(['permission:work_orders.close', 'role:Technical Manager']);
+    Route::post('/work-orders/{id}/select-repair-log', [WorkOrderController::class, 'selectRepairLog'])
+        ->whereNumber('id')
+        ->middleware(['permission:repair_logs.approve', 'role:Technical Manager']);
+
+    // Repair logs & dual-gate reviews
+    Route::get('/repair-logs', [RepairLogController::class, 'index'])
+        ->middleware('permission:repair_logs.approve|repair_logs.create');
+    Route::get('/repair-logs/{id}', [RepairLogController::class, 'show'])
+        ->whereNumber('id')
+        ->middleware('permission:repair_logs.approve|repair_logs.create');
     Route::post('/repair-logs', [RepairLogController::class, 'store'])
         ->middleware('permission:repair_logs.create');
+    Route::post('/repair-logs/{id}/feedback', [RepairLogController::class, 'feedback'])
+        ->whereNumber('id')
+        ->middleware('role:Technician|Technical Manager');
     Route::post('/repair-logs/{id}/verify-operator', [RepairLogController::class, 'verifyOperator'])
+        ->whereNumber('id')
         ->middleware('permission:repair_logs.verify');
     Route::post('/repair-logs/{id}/approve-technical', [RepairLogController::class, 'approveTechnical'])
-        ->middleware('permission:repair_logs.approve');
+        ->whereNumber('id')
+        ->middleware(['permission:repair_logs.approve', 'role:Technical Manager']);
+    Route::post('/repair-logs/{id}/request-revision', [RepairLogController::class, 'requestRevision'])
+        ->whereNumber('id')
+        ->middleware(['permission:repair_logs.approve', 'role:Technical Manager']);
+    Route::post('/repair-logs/{id}/reject', [RepairLogController::class, 'reject'])
+        ->whereNumber('id')
+        ->middleware(['permission:repair_logs.approve', 'role:Technical Manager']);
+
+    // Photo uploads used by fault reports and repair logs
+    Route::post('/uploads', [MaintenanceUploadController::class, 'store'])
+        ->middleware('permission:faults.report|repair_logs.attach_media');
 
     // Preventive maintenance (PM schedules)
     Route::get('/preventive-schedules', [PreventiveScheduleController::class, 'index'])

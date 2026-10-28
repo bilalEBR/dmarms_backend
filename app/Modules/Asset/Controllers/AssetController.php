@@ -53,6 +53,31 @@ class AssetController extends Controller
      */
     public function resolveQr(string $qrCodeUid): JsonResponse
     {
+        return $this->resolveQrValue($qrCodeUid);
+    }
+
+    /**
+     * Query-string resolver for scanners that hand us a full URL, a legacy
+     * ?qr= URL, or a raw UID without trying to put slashes in a path segment.
+     */
+    public function resolveQrQuery(Request $request): JsonResponse
+    {
+        $value = $request->query('qr');
+
+        if (! is_string($value) || trim($value) === '') {
+            return response()->json([
+                'status' => 'error',
+                'message' => 'A QR value is required.',
+            ], 422);
+        }
+
+        return $this->resolveQrValue($value);
+    }
+
+    private function resolveQrValue(string $qrCodeUid): JsonResponse
+    {
+        $qrCodeUid = $this->normaliseQrUid($qrCodeUid);
+
         $asset = AssetItem::with(['category', 'plant', 'department', 'subsystems'])
             ->where('qr_code_uid', $qrCodeUid)
             ->first();
@@ -68,6 +93,121 @@ class AssetController extends Controller
             'status' => 'success',
             'data' => $asset,
         ]);
+    }
+
+    /**
+     * Last five repair logs selected by the Technical Manager for this asset.
+     * Deliberately excludes feedback, labor hours, and repair summaries.
+     */
+    public function maintenanceHistory(int $id): JsonResponse
+    {
+        $asset = AssetItem::findOrFail($id);
+
+        $workOrders = WorkOrder::with([
+            'selectedRepairLog.technician',
+            'selectedRepairLog.photos',
+            'selectedRepairLog.steps.photos',
+            'selectedRepairLog.usedSpareParts.sparePart',
+        ])
+            ->where('asset_item_id', $asset->id)
+            ->whereNotNull('selected_repair_log_id')
+            ->orderByDesc('closed_at')
+            ->orderByDesc('id')
+            ->limit(5)
+            ->get();
+
+        $history = $workOrders
+            ->map(function (WorkOrder $workOrder) {
+                $log = $workOrder->selectedRepairLog;
+
+                if (! $log) {
+                    return null;
+                }
+
+                return [
+                    'repair_log_id' => $log->id,
+                    'work_order_id' => $workOrder->id,
+                    'work_order_number' => $workOrder->work_order_number,
+                    'repair_date' => $log->submitted_at ?? $log->created_at,
+                    'technician_name' => $log->technician?->name,
+                    'photos' => $log->photos
+                        ->map(fn ($photo) => [
+                            'id' => $photo->id,
+                            'photo_url' => $photo->photo_url,
+                            'caption' => $photo->caption,
+                        ])
+                        ->values()
+                        ->all(),
+                    'steps' => $log->steps
+                        ->map(fn ($step) => [
+                            'step_number' => $step->step_number,
+                            'description' => $step->description,
+                            'photos' => $step->photos
+                                ->map(fn ($photo) => [
+                                    'id' => $photo->id,
+                                    'photo_url' => $photo->photo_url,
+                                    'caption' => $photo->caption,
+                                ])
+                                ->values()
+                                ->all(),
+                        ])
+                        ->values()
+                        ->all(),
+                    'spare_parts' => $log->usedSpareParts
+                        ->map(fn ($part) => [
+                            'spare_part_id' => $part->spare_part_id,
+                            'part_name' => $part->sparePart?->part_name,
+                            'quantity_used' => $part->quantity_used,
+                        ])
+                        ->values()
+                        ->all(),
+                ];
+            })
+            ->filter()
+            ->values();
+
+        return response()->json([
+            'status' => 'success',
+            'data' => [
+                'asset' => [
+                    'id' => $asset->id,
+                    'name' => $asset->name,
+                    'status' => $asset->status,
+                    'qr_code_uid' => $asset->qr_code_uid,
+                    'qr_url' => $asset->qr_url,
+                ],
+                'history' => $history,
+            ],
+        ]);
+    }
+
+    private function normaliseQrUid(string $value): string
+    {
+        $value = trim(rawurldecode($value));
+
+        if (filter_var($value, FILTER_VALIDATE_URL)) {
+            $query = [];
+            parse_str((string) parse_url($value, PHP_URL_QUERY), $query);
+
+            if (! empty($query['qr'])) {
+                return (string) $query['qr'];
+            }
+
+            $path = trim((string) parse_url($value, PHP_URL_PATH), '/');
+            $segments = $path === '' ? [] : explode('/', $path);
+
+            return (string) end($segments);
+        }
+
+        if (str_contains($value, '?qr=')) {
+            parse_str((string) parse_url($value, PHP_URL_QUERY), $query);
+
+            if (! empty($query['qr'])) {
+                return (string) $query['qr'];
+            }
+        }
+
+        return $value;
     }
 
     /**
