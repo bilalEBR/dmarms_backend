@@ -12,7 +12,10 @@ Route::middleware('auth:sanctum')->group(function () {
         Route::get('/categories', [AssetCategoryController::class, 'index']);
         Route::get('/items', [AssetController::class, 'index']);
         Route::get('/items/{id}', [AssetController::class, 'show']);
+        Route::get('/items/{id}/maintenance-history', [AssetController::class, 'maintenanceHistory'])
+            ->whereNumber('id');
         Route::get('/qr/{qrCodeUid}', [AssetController::class, 'resolveQr']); // Scanner endpoint
+        Route::get('/qr-resolve', [AssetController::class, 'resolveQrQuery']); // Full URL / legacy ?qr=
         Route::get('/subsystems', [SubsystemController::class, 'index']);
         Route::get('/items/{assetItemId}/subsystems', [SubsystemController::class, 'byAsset']);
     });
