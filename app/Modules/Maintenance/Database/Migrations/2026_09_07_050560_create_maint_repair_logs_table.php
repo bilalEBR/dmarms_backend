@@ -21,7 +21,7 @@ return new class extends Migration
             $table->decimal('labor_hours', 5, 2)->default(1.00);
             $table->string('photo_path')->nullable(); // Photo of completed fix
 
-            // 🟢 DUAL-GATE VALIDATION STATUS
+            //  DUAL-GATE VALIDATION STATUS
             $table->boolean('technical_manager_approved')->default(false); // Gate 2 (Technical Quality)
             $table->boolean('operator_verified')->default(false);          // Gate 1 (Production Status)
             $table->string('technical_review_status', 32)->default('Pending');
