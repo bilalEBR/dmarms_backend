@@ -13,6 +13,8 @@ return new class extends Migration
             $table->foreignId('tenant_id')->constrained('org_tenants')->cascadeOnDelete();
             $table->foreignId('plant_id')->constrained('org_plants')->cascadeOnDelete();
             $table->foreignId('work_order_id')->constrained('maint_work_orders')->cascadeOnDelete();
+            $table->foreignId('repair_log_id')->nullable()
+                ->constrained('maint_repair_logs')->nullOnDelete();
             $table->foreignId('spare_part_id')->constrained('inv_spare_parts')->cascadeOnDelete();
 
             $table->integer('quantity_used');
