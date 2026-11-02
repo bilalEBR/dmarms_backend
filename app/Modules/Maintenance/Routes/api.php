@@ -1,11 +1,12 @@
 <?php
 
-use Illuminate\Support\Facades\Route;
+use App\Modules\Maintenance\Controllers\DowntimeController;
 use App\Modules\Maintenance\Controllers\FaultCategoryController;
 use App\Modules\Maintenance\Controllers\MaintenanceUploadController;
 use App\Modules\Maintenance\Controllers\PreventiveScheduleController;
 use App\Modules\Maintenance\Controllers\RepairLogController;
 use App\Modules\Maintenance\Controllers\WorkOrderController;
+use Illuminate\Support\Facades\Route;
 
 Route::middleware('auth:sanctum')->group(function () {
     // Fault taxonomy
@@ -95,6 +96,12 @@ Route::middleware('auth:sanctum')->group(function () {
     // Photo uploads used by fault reports and repair logs
     Route::post('/uploads', [MaintenanceUploadController::class, 'store'])
         ->middleware('permission:faults.report|repair_logs.attach_media');
+
+    // Manual, non-breakdown downtime registration (power, quality, startup...)
+    Route::get('/downtime', [DowntimeController::class, 'index'])
+        ->middleware('permission:downtime.view');
+    Route::post('/downtime', [DowntimeController::class, 'store'])
+        ->middleware('permission:downtime.report');
 
     // Preventive maintenance (PM schedules)
     Route::get('/preventive-schedules', [PreventiveScheduleController::class, 'index'])

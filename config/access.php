@@ -73,6 +73,8 @@ return [
         'faults.update',
         'faults.delete',
         'faults.report',
+        'downtime.view',
+        'downtime.report',
 
         // Work order lifecycle & dispatching
         'work_orders.view',
@@ -184,6 +186,7 @@ return [
             'analytics.kpi.view',
             'analytics.cost.view',
             'reports.export',
+            'downtime.view',
         ],
 
         'Technical Manager' => [
@@ -199,6 +202,8 @@ return [
             'faults.add',
             'faults.update',
             'faults.delete',
+            'downtime.view',
+            'downtime.report',
             'work_orders.view',
             'work_orders.create',
             'work_orders.assign',
@@ -244,6 +249,8 @@ return [
             'assets.view',
             'faults.view',
             'faults.report',
+            'downtime.view',
+            'downtime.report',
             'work_orders.view',
             'repair_logs.verify',
         ],
