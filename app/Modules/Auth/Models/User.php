@@ -24,6 +24,7 @@ class User extends Authenticatable
         'plant_id',
         'department_id',
         'default_shift_template_id',
+        'shift_group_id',
         'name',
         'email',
         'phone_number',
@@ -59,6 +60,11 @@ class User extends Authenticatable
     public function defaultShiftTemplate(): BelongsTo
     {
         return $this->belongsTo(ShiftTemplate::class, 'default_shift_template_id');
+    }
+
+    public function shiftGroup(): BelongsTo
+    {
+        return $this->belongsTo(ShiftGroup::class, 'shift_group_id');
     }
 
     public function shiftSchedules(): HasMany

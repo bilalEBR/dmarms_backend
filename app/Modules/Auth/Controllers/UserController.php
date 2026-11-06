@@ -17,7 +17,7 @@ class UserController extends Controller
 {
     public function index(Request $request): JsonResponse
     {
-        $query = User::with(['tenant', 'plant', 'roles', 'defaultShiftTemplate']);
+        $query = User::with(['tenant', 'plant', 'roles', 'defaultShiftTemplate', 'shiftGroup']);
 
         $tenantId = $request->query('tenant_id');
         if ($this->scopeIsGlobal() && $tenantId) {
@@ -43,6 +43,15 @@ class UserController extends Controller
         $role = $request->query('role');
         if ($role && $role !== 'all') {
             $query->whereHas('roles', fn ($builder) => $builder->where('name', $role));
+        }
+
+        $shiftGroupId = $request->query('shift_group_id');
+        if ($shiftGroupId && $shiftGroupId !== 'all') {
+            if ($shiftGroupId === 'unassigned') {
+                $query->whereNull('shift_group_id');
+            } else {
+                $query->where('shift_group_id', $shiftGroupId);
+            }
         }
 
         // Effective-shift roster filters: a roster override inside the

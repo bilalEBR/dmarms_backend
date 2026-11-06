@@ -42,4 +42,9 @@ class ShiftTemplate extends Model
     {
         return $this->hasMany(UserShiftSchedule::class, 'shift_template_id');
     }
+
+    public function groupSchedules(): HasMany
+    {
+        return $this->hasMany(GroupShiftSchedule::class, 'shift_template_id');
+    }
 }
