@@ -130,6 +130,13 @@ class UserController extends Controller
                 'end_time' => $user->defaultShiftTemplate->end_time,
                 'is_active' => $user->defaultShiftTemplate->is_active,
             ] : null,
+            'shift_group_id' => $user->shift_group_id,
+            'shift_group' => $user->shiftGroup ? [
+                'id' => $user->shiftGroup->id,
+                'name' => $user->shiftGroup->name,
+                'code' => $user->shiftGroup->code,
+                'color' => $user->shiftGroup->color,
+            ] : null,
         ]);
 
         return response()->json([
