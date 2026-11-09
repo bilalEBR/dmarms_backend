@@ -108,4 +108,19 @@ Route::middleware('auth:sanctum')->group(function () {
         ->middleware('permission:pm_schedules.view');
     Route::post('/preventive-schedules', [PreventiveScheduleController::class, 'store'])
         ->middleware('permission:pm_schedules.create');
+    Route::get('/preventive-schedules/{id}', [PreventiveScheduleController::class, 'show'])
+        ->whereNumber('id')
+        ->middleware('permission:pm_schedules.view');
+    Route::put('/preventive-schedules/{id}', [PreventiveScheduleController::class, 'update'])
+        ->whereNumber('id')
+        ->middleware('permission:pm_schedules.update');
+    Route::patch('/preventive-schedules/{id}/toggle', [PreventiveScheduleController::class, 'toggleActive'])
+        ->whereNumber('id')
+        ->middleware('permission:pm_schedules.update');
+    Route::delete('/preventive-schedules/{id}', [PreventiveScheduleController::class, 'destroy'])
+        ->whereNumber('id')
+        ->middleware('permission:pm_schedules.delete');
+    Route::post('/preventive-schedules/{id}/generate-work-order', [PreventiveScheduleController::class, 'generateWorkOrder'])
+        ->whereNumber('id')
+        ->middleware(['permission:work_orders.create', 'role:Technical Manager']);
 });
