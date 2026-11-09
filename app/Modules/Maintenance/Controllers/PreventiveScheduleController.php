@@ -21,7 +21,7 @@ class PreventiveScheduleController extends Controller
 
     public function index(Request $request): JsonResponse
     {
-        $query = PreventiveSchedule::with(['assetItem.department', 'assetItem.plant'])
+        $query = PreventiveSchedule::with(['assetItem.department', 'assetItem.plant', 'assignedTech'])
             ->orderBy('next_due_date', 'asc');
 
         if ($request->has('is_active')) {
@@ -32,6 +32,10 @@ class PreventiveScheduleController extends Controller
             $query->where('asset_item_id', $request->query('asset_item_id'));
         }
 
+        if ($request->filled('assigned_tech_id')) {
+            $query->where('assigned_tech_id', $request->query('assigned_tech_id'));
+        }
+
         return response()->json([
             'status' => 'success',
             'data' => $query->get(),
@@ -40,7 +44,7 @@ class PreventiveScheduleController extends Controller
 
     public function show(int $id): JsonResponse
     {
-        $schedule = PreventiveSchedule::with(['assetItem.department', 'assetItem.plant'])->findOrFail($id);
+        $schedule = PreventiveSchedule::with(['assetItem.department', 'assetItem.plant', 'assignedTech'])->findOrFail($id);
 
         return response()->json([
             'status' => 'success',
@@ -52,6 +56,7 @@ class PreventiveScheduleController extends Controller
     {
         $validated = $request->validate([
             'asset_item_id' => ['required', 'integer', 'exists:asset_items,id'],
+            'assigned_tech_id' => ['nullable', 'integer', 'exists:auth_users,id'],
             'title' => ['required', 'string', 'max:255'],
             'frequency_type' => ['required', Rule::in(['Calendar_Days', 'Runtime_Hours'])],
             'frequency_interval' => ['required', 'integer', 'min:1'],
@@ -64,6 +69,7 @@ class PreventiveScheduleController extends Controller
             'tenant_id' => $asset->tenant_id,
             'plant_id' => $asset->plant_id,
             'asset_item_id' => $asset->id,
+            'assigned_tech_id' => $validated['assigned_tech_id'] ?? null,
             'title' => $validated['title'],
             'frequency_type' => $validated['frequency_type'],
             'frequency_interval' => $validated['frequency_interval'],
@@ -71,7 +77,7 @@ class PreventiveScheduleController extends Controller
             'is_active' => true,
         ]);
 
-        $schedule->load(['assetItem.department', 'assetItem.plant']);
+        $schedule->load(['assetItem.department', 'assetItem.plant', 'assignedTech']);
 
         return response()->json([
             'status' => 'success',
@@ -85,6 +91,7 @@ class PreventiveScheduleController extends Controller
         $schedule = PreventiveSchedule::findOrFail($id);
 
         $validated = $request->validate([
+            'assigned_tech_id' => ['nullable', 'integer', 'exists:auth_users,id'],
             'title' => ['sometimes', 'required', 'string', 'max:255'],
             'frequency_type' => ['sometimes', 'required', Rule::in(['Calendar_Days', 'Runtime_Hours'])],
             'frequency_interval' => ['sometimes', 'required', 'integer', 'min:1'],
@@ -93,7 +100,7 @@ class PreventiveScheduleController extends Controller
         ]);
 
         $schedule->update($validated);
-        $schedule->load(['assetItem.department', 'assetItem.plant']);
+        $schedule->load(['assetItem.department', 'assetItem.plant', 'assignedTech']);
 
         return response()->json([
             'status' => 'success',
@@ -107,7 +114,7 @@ class PreventiveScheduleController extends Controller
         $schedule = PreventiveSchedule::findOrFail($id);
         $schedule->is_active = !$schedule->is_active;
         $schedule->save();
-        $schedule->load(['assetItem.department', 'assetItem.plant']);
+        $schedule->load(['assetItem.department', 'assetItem.plant', 'assignedTech']);
 
         return response()->json([
             'status' => 'success',
@@ -142,6 +149,11 @@ class PreventiveScheduleController extends Controller
             'issue_description' => "Scheduled PM: {$schedule->title} (Interval: Every {$schedule->frequency_interval} " . ($schedule->frequency_type === 'Calendar_Days' ? 'Days' : 'Hours') . ")",
         ], $schedule->assetItem, false);
 
+        // If a technician was designated on the schedule, assign immediately
+        if ($schedule->assigned_tech_id) {
+            $workflowService->assign($workOrder, $schedule->assigned_tech_id, $request->user());
+        }
+
         // Advance schedule cycle
         $now = Carbon::now();
         $schedule->last_performed_at = $now->toDateString();
@@ -154,8 +166,8 @@ class PreventiveScheduleController extends Controller
             'status' => 'success',
             'message' => 'Preventive maintenance work order generated successfully.',
             'data' => [
-                'work_order' => $workOrder,
-                'schedule' => $schedule->fresh(['assetItem.department', 'assetItem.plant']),
+                'work_order' => $workOrder->fresh(['assignedTech', 'reportedBy', 'assetItem']),
+                'schedule' => $schedule->fresh(['assetItem.department', 'assetItem.plant', 'assignedTech']),
             ],
         ], 201);
     }
