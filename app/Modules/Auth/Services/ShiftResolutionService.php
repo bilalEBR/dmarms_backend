@@ -2,6 +2,7 @@
 
 namespace App\Modules\Auth\Services;
 
+use App\Modules\Auth\Models\GroupShiftSchedule;
 use App\Modules\Auth\Models\ShiftTemplate;
 use App\Modules\Auth\Models\User;
 use App\Modules\Auth\Models\UserShiftSchedule;
@@ -11,26 +12,27 @@ use Illuminate\Support\Collection;
 /**
  * Resolves a worker's effective shift and whether they are on duty.
  *
- * Effective shift = date roster override (auth_user_shift_schedules)
- * when one exists for the date, otherwise the user's active default
- * shift (auth_users.default_shift_template_id).
- *
- * Convention: `work_date` is the date a shift STARTS. A Night Shift
- * dated Mon 22:00-06:00 runs Mon 22:00 -> Tue 06:00, so its morning
- * tail belongs to Tuesday's check while the row is dated Monday.
+ * Effective shift =
+ * 1. Individual date roster override (auth_user_shift_schedules)
+ * 2. Group date shift schedule (auth_group_shift_schedules) if user belongs to a shift group
+ * 3. User's active default shift (auth_users.default_shift_template_id).
  */
 class ShiftResolutionService
 {
     /**
-     * Effective shift for the date of `$at` (override beats default).
-     * Callers decide whether an inactive template still counts.
+     * Effective shift for the date of `$at` (override beats group, group beats default).
      */
     public function effectiveShiftAt(User $user, CarbonInterface $at): ?ShiftTemplate
     {
+        $dates = [$at->toDateString()];
+        $overrides = $this->overrideMap([$user->id], $dates);
+        $groupOverrides = $user->shift_group_id ? $this->groupOverrideMap([$user->shift_group_id], $dates) : [];
+
         return $this->shiftRow(
             $user,
             $at->toDateString(),
-            $this->overrideMap([$user->id], [$at->toDateString()])
+            $overrides,
+            $groupOverrides
         );
     }
 
@@ -42,9 +44,11 @@ class ShiftResolutionService
     {
         $date = $at->toDateString();
         $yesterday = $at->copy()->subDay()->toDateString();
-        $overrides = $this->overrideMap([$user->id], [$date, $yesterday]);
+        $dates = [$date, $yesterday];
+        $overrides = $this->overrideMap([$user->id], $dates);
+        $groupOverrides = $user->shift_group_id ? $this->groupOverrideMap([$user->shift_group_id], $dates) : [];
 
-        return $this->evaluate($user, $at->format('H:i:s'), $date, $yesterday, $overrides);
+        return $this->evaluate($user, $at->format('H:i:s'), $date, $yesterday, $overrides, $groupOverrides);
     }
 
     /**
@@ -58,6 +62,7 @@ class ShiftResolutionService
     {
         $date = $at->toDateString();
         $yesterday = $at->copy()->subDay()->toDateString();
+        $dates = [$date, $yesterday];
 
         $users = User::query()
             ->with('defaultShiftTemplate')
@@ -69,11 +74,15 @@ class ShiftResolutionService
             return collect();
         }
 
-        $overrides = $this->overrideMap($users->pluck('id')->all(), [$date, $yesterday]);
+        $userIds = $users->pluck('id')->all();
+        $groupIds = $users->pluck('shift_group_id')->filter()->unique()->all();
+
+        $overrides = $this->overrideMap($userIds, $dates);
+        $groupOverrides = $this->groupOverrideMap($groupIds, $dates);
         $time = $at->format('H:i:s');
 
         return $users
-            ->filter(fn ($user) => $this->evaluate($user, $time, $date, $yesterday, $overrides))
+            ->filter(fn ($user) => $this->evaluate($user, $time, $date, $yesterday, $overrides, $groupOverrides))
             ->pluck('id')
             ->values();
     }
@@ -83,7 +92,7 @@ class ShiftResolutionService
      *
      * @param  array<int>  $userIds
      * @param  array<int, string>  $dates
-     * @return array<string, ShiftTemplate>
+     * @return array<string, UserShiftSchedule>
      */
     private function overrideMap(array $userIds, array $dates): array
     {
@@ -96,33 +105,82 @@ class ShiftResolutionService
             ->whereIn('work_date', $dates)
             ->get()
             ->mapWithKeys(fn (UserShiftSchedule $row) => [
-                $row->user_id . '|' . $row->work_date => $row->shiftTemplate,
+                $row->user_id . '|' . $row->work_date => $row,
             ])
             ->all();
     }
 
     /**
-     * Shift in force on a date: roster override, else default baseline.
+     * Group schedules for each "groupId|date" key.
      *
-     * @param  array<string, ShiftTemplate>  $overrides
+     * @param  array<int>  $groupIds
+     * @param  array<int, string>  $dates
+     * @return array<string, GroupShiftSchedule>
      */
-    private function shiftRow(User $user, string $date, array $overrides): ?ShiftTemplate
+    private function groupOverrideMap(array $groupIds, array $dates): array
     {
-        return $overrides[$user->id . '|' . $date] ?? $user->defaultShiftTemplate;
+        if ($groupIds === [] || $dates === []) {
+            return [];
+        }
+
+        return GroupShiftSchedule::with('shiftTemplate')
+            ->whereIn('shift_group_id', $groupIds)
+            ->whereIn('schedule_date', $dates)
+            ->get()
+            ->mapWithKeys(fn (GroupShiftSchedule $row) => [
+                $row->shift_group_id . '|' . (is_string($row->schedule_date) ? $row->schedule_date : $row->schedule_date->format('Y-m-d')) => $row,
+            ])
+            ->all();
     }
 
     /**
-     * @param  array<string, ShiftTemplate>  $overrides
+     * Shift in force on a date: individual roster override beats group,
+     * group schedule beats default baseline.
+     *
+     * @param  array<string, UserShiftSchedule>  $overrides
+     * @param  array<string, GroupShiftSchedule>  $groupOverrides
      */
-    private function evaluate(User $user, string $time, string $date, string $yesterday, array $overrides): bool
+    private function shiftRow(User $user, string $date, array $overrides, array $groupOverrides = []): ?ShiftTemplate
     {
-        $current = $this->shiftRow($user, $date, $overrides);
+        // 1. Individual worker override (highest priority)
+        $key = $user->id . '|' . $date;
+        if (array_key_exists($key, $overrides)) {
+            $schedule = $overrides[$key];
+            if ($schedule->is_rest_day) {
+                return null; // Explicitly off-duty on individual rest day
+            }
+            return $schedule->shiftTemplate;
+        }
+
+        // 2. Inherited Shift Group schedule (Group A, Group B, Group C)
+        if ($user->shift_group_id) {
+            $groupKey = $user->shift_group_id . '|' . $date;
+            if (array_key_exists($groupKey, $groupOverrides)) {
+                $groupSchedule = $groupOverrides[$groupKey];
+                if ($groupSchedule->is_rest_day) {
+                    return null; // Explicitly off-duty on group rotating rest day
+                }
+                return $groupSchedule->shiftTemplate;
+            }
+        }
+
+        // 3. User default baseline
+        return $user->defaultShiftTemplate;
+    }
+
+    /**
+     * @param  array<string, UserShiftSchedule>  $overrides
+     * @param  array<string, GroupShiftSchedule>  $groupOverrides
+     */
+    private function evaluate(User $user, string $time, string $date, string $yesterday, array $overrides, array $groupOverrides = []): bool
+    {
+        $current = $this->shiftRow($user, $date, $overrides, $groupOverrides);
         if ($current && $current->is_active && $this->coversSameDay($current, $time)) {
             return true;
         }
 
         // Morning tail of the previous date's overnight shift.
-        $previous = $this->shiftRow($user, $yesterday, $overrides);
+        $previous = $this->shiftRow($user, $yesterday, $overrides, $groupOverrides);
         if ($previous && $previous->is_active && $this->isOvernight($previous) && $time <= $previous->end_time) {
             return true;
         }

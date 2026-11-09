@@ -159,9 +159,19 @@ class UserShiftScheduleController extends Controller
 
         $validated = $request->validate([
             'user_id' => ['required', 'integer', 'exists:auth_users,id'],
-            'shift_template_id' => ['required', 'integer', 'exists:auth_shift_templates,id'],
+            'shift_template_id' => ['nullable', 'integer', 'exists:auth_shift_templates,id'],
+            'is_rest_day' => ['nullable', 'boolean'],
             'work_date' => ['required', 'date'],
         ]);
+
+        $isRestDay = (bool) ($validated['is_rest_day'] ?? false);
+
+        if (! $isRestDay && empty($validated['shift_template_id'])) {
+            return response()->json([
+                'status' => 'error',
+                'message' => 'A shift template is required unless marked as a rest day.',
+            ], 422);
+        }
 
         if (! $scope->isGlobal()) {
             $validated['tenant_id'] = $scope->tenantId;
@@ -172,9 +182,11 @@ class UserShiftScheduleController extends Controller
 
         if (! $scope->isGlobal() && $scope->plantId) {
             User::whereKey($validated['user_id'])->where('plant_id', $scope->plantId)->firstOrFail();
-            ShiftTemplate::whereKey($validated['shift_template_id'])
-                ->where('plant_id', $scope->plantId)
-                ->firstOrFail();
+            if (! empty($validated['shift_template_id'])) {
+                ShiftTemplate::whereKey($validated['shift_template_id'])
+                    ->where('plant_id', $scope->plantId)
+                    ->firstOrFail();
+            }
         }
 
         $assignment = UserShiftSchedule::updateOrCreate(
@@ -185,7 +197,8 @@ class UserShiftScheduleController extends Controller
             [
                 'tenant_id' => $validated['tenant_id'] ?? null,
                 'plant_id' => $validated['plant_id'] ?? null,
-                'shift_template_id' => $validated['shift_template_id'],
+                'shift_template_id' => $isRestDay ? null : ($validated['shift_template_id'] ?? null),
+                'is_rest_day' => $isRestDay,
             ]
         );
 
@@ -193,6 +206,72 @@ class UserShiftScheduleController extends Controller
             'status' => 'success',
             'data' => $assignment->fresh(['user', 'shiftTemplate']),
         ], 201);
+    }
+
+    /**
+     * Bulk assign multiple workers to a shift template or Rest Day across multiple dates.
+     */
+    public function bulk(Request $request): JsonResponse
+    {
+        $scope = $this->scope();
+
+        $validated = $request->validate([
+            'user_ids' => ['required', 'array', 'min:1'],
+            'user_ids.*' => ['integer', 'exists:auth_users,id'],
+            'dates' => ['required', 'array', 'min:1'],
+            'dates.*' => ['date'],
+            'shift_template_id' => ['nullable', 'integer', 'exists:auth_shift_templates,id'],
+            'is_rest_day' => ['nullable', 'boolean'],
+            'clear' => ['nullable', 'boolean'],
+        ]);
+
+        $isRestDay = (bool) ($validated['is_rest_day'] ?? false);
+        $clear = (bool) ($validated['clear'] ?? false);
+
+        if (! $clear && ! $isRestDay && empty($validated['shift_template_id'])) {
+            return response()->json([
+                'status' => 'error',
+                'message' => 'Provide a shift template, mark as rest day, or select clear.',
+            ], 422);
+        }
+
+        $plantId = $scope->plantId;
+        $tenantId = $scope->tenantId;
+
+        $count = DB::transaction(function () use ($validated, $isRestDay, $clear, $plantId, $tenantId) {
+            $updated = 0;
+            foreach ($validated['user_ids'] as $userId) {
+                foreach ($validated['dates'] as $workDate) {
+                    if ($clear) {
+                        UserShiftSchedule::where('user_id', $userId)
+                            ->where('work_date', $workDate)
+                            ->delete();
+                        $updated++;
+                    } else {
+                        UserShiftSchedule::updateOrCreate(
+                            [
+                                'user_id' => $userId,
+                                'work_date' => $workDate,
+                            ],
+                            [
+                                'tenant_id' => $tenantId,
+                                'plant_id' => $plantId,
+                                'shift_template_id' => $isRestDay ? null : $validated['shift_template_id'],
+                                'is_rest_day' => $isRestDay,
+                            ]
+                        );
+                        $updated++;
+                    }
+                }
+            }
+            return $updated;
+        });
+
+        return response()->json([
+            'status' => 'success',
+            'message' => "Successfully processed {$count} schedule assignments.",
+            'data' => ['processed_count' => $count],
+        ]);
     }
 
     public function destroy(UserShiftSchedule $assignment): JsonResponse

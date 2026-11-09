@@ -5,6 +5,8 @@ use App\Modules\Auth\Controllers\AuthController;
 use App\Modules\Auth\Controllers\UserController;
 use App\Modules\Auth\Controllers\ShiftTemplateController;
 use App\Modules\Auth\Controllers\UserShiftScheduleController;
+use App\Modules\Auth\Controllers\ShiftGroupController;
+use App\Modules\Auth\Controllers\GroupShiftScheduleController;
 
 // Public Auth Endpoints
 Route::post('/login', [AuthController::class, 'login']);
@@ -12,6 +14,9 @@ Route::post('/login', [AuthController::class, 'login']);
 // Protected Auth Endpoints (Requires Sanctum Bearer Token)
 Route::middleware('auth:sanctum')->group(function () {
     Route::get('/me', [AuthController::class, 'me']);
+    Route::post('/me/profile', [AuthController::class, 'updateProfile']);
+    Route::put('/me/profile', [AuthController::class, 'updateProfile']);
+    Route::put('/me/password', [AuthController::class, 'updatePassword']);
     Route::post('/logout', [AuthController::class, 'logout']);
 
     // Self-service schedule lookup: any authenticated user can read their own shift.
@@ -33,10 +38,9 @@ Route::middleware('auth:sanctum')->group(function () {
     Route::put('/users/{user}/password', [UserController::class, 'updatePassword'])
         ->middleware('permission:users.update');
 
-    // Shift Templates & Roster Assignment
+    // Shift Templates (Tier 1: Time Slots)
     Route::get('/shifts', [ShiftTemplateController::class, 'index'])
         ->middleware('permission:shifts.view');
-
     Route::post('/shifts', [ShiftTemplateController::class, 'store'])
         ->middleware('permission:shifts.create');
     Route::put('/shifts/{shift}', [ShiftTemplateController::class, 'update'])
@@ -44,11 +48,38 @@ Route::middleware('auth:sanctum')->group(function () {
     Route::delete('/shifts/{shift}', [ShiftTemplateController::class, 'destroy'])
         ->middleware('permission:shifts.delete');
 
+    // Shift Groups / Crews (Tier 2: Labor Pools)
+    Route::get('/shift-groups', [ShiftGroupController::class, 'index'])
+        ->middleware('permission:shifts.view');
+    Route::post('/shift-groups', [ShiftGroupController::class, 'store'])
+        ->middleware('permission:shifts.create');
+    Route::get('/shift-groups/{group}', [ShiftGroupController::class, 'show'])
+        ->middleware('permission:shifts.view');
+    Route::put('/shift-groups/{group}', [ShiftGroupController::class, 'update'])
+        ->middleware('permission:shifts.update');
+    Route::delete('/shift-groups/{group}', [ShiftGroupController::class, 'destroy'])
+        ->middleware('permission:shifts.delete');
+    Route::post('/shift-groups/members/bulk', [ShiftGroupController::class, 'bulkAssignMembers'])
+        ->middleware('permission:shifts.assign');
+
+    // Group Shift Schedules (Tier 3: Group Roster)
+    Route::get('/group-shift-schedules', [GroupShiftScheduleController::class, 'index'])
+        ->middleware('permission:shifts.view');
+    Route::post('/group-shift-schedules', [GroupShiftScheduleController::class, 'store'])
+        ->middleware('permission:shifts.assign');
+    Route::post('/group-shift-schedules/bulk', [GroupShiftScheduleController::class, 'bulk'])
+        ->middleware('permission:shifts.assign');
+    Route::delete('/group-shift-schedules/{schedule}', [GroupShiftScheduleController::class, 'destroy'])
+        ->middleware('permission:shifts.assign');
+
+    // Individual Worker Shift Schedules & Overrides
     Route::get('/shift-assignments', [UserShiftScheduleController::class, 'index'])
         ->middleware('permission:shifts.view');
     Route::get('/shift-assignments/on-duty', [UserShiftScheduleController::class, 'onDuty'])
         ->middleware('permission:shifts.view');
     Route::post('/shift-assignments', [UserShiftScheduleController::class, 'store'])
+        ->middleware('permission:shifts.assign');
+    Route::post('/shift-assignments/bulk', [UserShiftScheduleController::class, 'bulk'])
         ->middleware('permission:shifts.assign');
     Route::post('/shift-assignments/copy-week', [UserShiftScheduleController::class, 'copyWeek'])
         ->middleware('permission:shifts.assign');

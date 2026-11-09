@@ -24,12 +24,27 @@ class User extends Authenticatable
         'plant_id',
         'department_id',
         'default_shift_template_id',
+        'shift_group_id',
         'name',
         'email',
         'phone_number',
+        'avatar_path',
         'password',
         'is_active',
     ];
+
+    protected $appends = [
+        'avatar_url',
+    ];
+
+    public function getAvatarUrlAttribute(): ?string
+    {
+        if (! $this->avatar_path) {
+            return null;
+        }
+
+        return \Illuminate\Support\Facades\Storage::disk(config('uploads.disk', 'public'))->url($this->avatar_path);
+    }
 
     protected $hidden = [
         'password',
@@ -59,6 +74,11 @@ class User extends Authenticatable
     public function defaultShiftTemplate(): BelongsTo
     {
         return $this->belongsTo(ShiftTemplate::class, 'default_shift_template_id');
+    }
+
+    public function shiftGroup(): BelongsTo
+    {
+        return $this->belongsTo(ShiftGroup::class, 'shift_group_id');
     }
 
     public function shiftSchedules(): HasMany
