@@ -14,6 +14,9 @@ Route::post('/login', [AuthController::class, 'login']);
 // Protected Auth Endpoints (Requires Sanctum Bearer Token)
 Route::middleware('auth:sanctum')->group(function () {
     Route::get('/me', [AuthController::class, 'me']);
+    Route::post('/me/profile', [AuthController::class, 'updateProfile']);
+    Route::put('/me/profile', [AuthController::class, 'updateProfile']);
+    Route::put('/me/password', [AuthController::class, 'updatePassword']);
     Route::post('/logout', [AuthController::class, 'logout']);
 
     // Self-service schedule lookup: any authenticated user can read their own shift.

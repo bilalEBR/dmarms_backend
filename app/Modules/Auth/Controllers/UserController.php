@@ -110,7 +110,7 @@ class UserController extends Controller
         }
 
         $perPage = (int) $request->query('per_page', 10);
-        $perPage = max(1, min($perPage, 100));
+        $perPage = max(1, min($perPage, 500));
 
         $users = $query->orderBy('name')->paginate($perPage);
 
