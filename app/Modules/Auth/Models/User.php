@@ -85,4 +85,12 @@ class User extends Authenticatable
     {
         return $this->hasMany(UserShiftSchedule::class, 'user_id');
     }
+
+    public function sendPasswordResetNotification($token): void
+    {
+        $frontendUrl = rtrim(config('app.frontend_url', env('FRONTEND_URL', 'http://localhost:3000')), '/');
+        $resetUrl = "{$frontendUrl}/reset-password?token={$token}&email=" . urlencode($this->email);
+
+        $this->notify(new \App\Modules\Auth\Notifications\ResetPasswordNotification($resetUrl));
+    }
 }
