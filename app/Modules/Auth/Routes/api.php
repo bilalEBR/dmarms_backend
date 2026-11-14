@@ -85,6 +85,8 @@ Route::middleware('auth:sanctum')->group(function () {
         ->middleware('permission:shifts.assign');
     Route::post('/shift-assignments/copy-week', [UserShiftScheduleController::class, 'copyWeek'])
         ->middleware('permission:shifts.assign');
+    Route::post('/shift-assignments/replicate', [UserShiftScheduleController::class, 'replicate'])
+        ->middleware('permission:shifts.assign');
     Route::delete('/shift-assignments/{assignment}', [UserShiftScheduleController::class, 'destroy'])
         ->middleware('permission:shifts.assign');
 });
