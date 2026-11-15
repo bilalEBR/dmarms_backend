@@ -13,9 +13,9 @@ class OrganizationDatabaseSeeder extends Seeder
     public function run(): void
     {
         // 1. Seed Cities
-        $addis = City::create(['name' => 'Addis Ababa', 'country' => 'Ethiopia']);
-        $hawassa = City::create(['name' => 'Hawassa', 'country' => 'Ethiopia']);
-        $adama = City::create(['name' => 'Adama', 'country' => 'Ethiopia']);
+        $addis = City::create(['name' => 'Addis Ababa', 'region' => 'Addis Ababa', 'country' => 'Ethiopia']);
+        $hawassa = City::create(['name' => 'Hawassa', 'region' => 'Sidama', 'country' => 'Ethiopia']);
+        $adama = City::create(['name' => 'Adama', 'region' => 'Oromia', 'country' => 'Ethiopia']);
 
         // 2. Seed Manufacturing Company (Tenant)
         $tenant = Tenant::create([

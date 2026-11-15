@@ -93,16 +93,49 @@ class AuthController extends Controller
     {
         $user = $request->user();
 
+        if ($request->has('phone_number')) {
+            $rawPhone = $request->input('phone_number');
+            if ($rawPhone !== null && trim((string) $rawPhone) !== '') {
+                $cleanedPhone = preg_replace('/[\s\-\(\)]/', '', trim((string) $rawPhone));
+                $request->merge(['phone_number' => $cleanedPhone]);
+            } else {
+                $request->merge(['phone_number' => null]);
+            }
+        }
+
         $validated = $request->validate([
-            'name' => ['required', 'string', 'max:255'],
-            'email' => ['required', 'email', 'max:255', Rule::unique('auth_users', 'email')->ignore($user->id)],
-            'phone_number' => ['nullable', 'string', 'max:25'],
+            'name' => [
+                'required',
+                'string',
+                'min:3',
+                'max:70',
+                'regex:/^[a-zA-Z]+(?:[\' -][a-zA-Z]+)+$/',
+            ],
+            'email' => [
+                'required',
+                'string',
+                'email:rfc',
+                'max:100',
+                'regex:/^[a-zA-Z0-9._%+-]+@[a-zA-Z0-9.-]+\.[a-zA-Z]{2,}$/',
+                Rule::unique('auth_users', 'email')->ignore($user->id),
+            ],
+            'phone_number' => [
+                'nullable',
+                'string',
+                'regex:/^(?:\+?251|0)(9\d{8}|7\d{8})$/',
+            ],
             'avatar' => ['nullable', 'image', 'mimes:jpeg,png,jpg,webp', 'max:3072'],
             'remove_avatar' => ['nullable'],
+        ], [
+            'name.regex' => 'Full name must contain first and last name using only letters, spaces, hyphens, and apostrophes.',
+            'name.min' => 'Full name must be at least 3 characters.',
+            'name.max' => 'Full name must not exceed 70 characters.',
+            'email.regex' => 'Please provide a valid email address.',
+            'phone_number.regex' => 'Phone number must start with +2519/09 (Ethio Telecom) or +2517/07 (Safaricom) followed by 8 digits.',
         ]);
 
-        $user->name = $validated['name'];
-        $user->email = $validated['email'];
+        $user->name = trim($validated['name']);
+        $user->email = trim($validated['email']);
         $user->phone_number = $validated['phone_number'] ?? null;
 
         $removeAvatar = filter_var($request->input('remove_avatar'), FILTER_VALIDATE_BOOLEAN);

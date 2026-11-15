@@ -8,7 +8,7 @@ use Illuminate\Database\Eloquent\Relations\HasMany;
 class City extends Model
 {
     protected $table = 'org_cities';
-    protected $fillable = ['name', 'country'];
+    protected $fillable = ['name', 'region', 'country'];
 
     public function tenants(): HasMany
     {

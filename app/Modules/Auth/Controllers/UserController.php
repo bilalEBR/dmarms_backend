@@ -17,7 +17,8 @@ class UserController extends Controller
 {
     public function index(Request $request): JsonResponse
     {
-        $query = User::with(['tenant', 'plant', 'roles', 'defaultShiftTemplate', 'shiftGroup']);
+        $query = User::with(['tenant', 'plant', 'roles', 'defaultShiftTemplate', 'shiftGroup'])
+            ->whereDoesntHave('roles', fn ($builder) => $builder->where('name', 'Super Admin'));
 
         $tenantId = $request->query('tenant_id');
         if ($this->scopeIsGlobal() && $tenantId) {
@@ -119,6 +120,7 @@ class UserController extends Controller
             'name' => $user->name,
             'email' => $user->email,
             'phone_number' => $user->phone_number,
+            'avatar_url' => $user->avatar_url,
             'is_active' => $user->is_active,
             'tenant' => $user->tenant ? ['id' => $user->tenant->id, 'name' => $user->tenant->company_name] : null,
             'plant' => $user->plant ? ['id' => $user->plant->id, 'name' => $user->plant->plant_name] : null,
@@ -161,15 +163,16 @@ class UserController extends Controller
      */
     private function userStats(): array
     {
-        $total = User::count();
-        $active = User::where('is_active', true)->count();
+        $baseQuery = User::whereDoesntHave('roles', fn ($role) => $role->where('name', 'Super Admin'));
+        $total = (clone $baseQuery)->count();
+        $active = (clone $baseQuery)->where('is_active', true)->count();
         $managerRole = $this->scopeIsGlobal() ? 'Company Manager' : 'Plant Manager';
 
         return [
             'total' => $total,
             'active' => $active,
             'inactive' => $total - $active,
-            'managers' => User::whereHas('roles', fn ($role) => $role->where('name', $managerRole))->count(),
+            'managers' => (clone $baseQuery)->whereHas('roles', fn ($role) => $role->where('name', $managerRole))->count(),
         ];
     }
 
@@ -193,15 +196,48 @@ class UserController extends Controller
 
     public function store(Request $request): JsonResponse
     {
+        if ($request->has('phone_number')) {
+            $rawPhone = $request->input('phone_number');
+            if ($rawPhone !== null && trim((string) $rawPhone) !== '') {
+                $cleanedPhone = preg_replace('/[\s\-\(\)]/', '', trim((string) $rawPhone));
+                $request->merge(['phone_number' => $cleanedPhone]);
+            } else {
+                $request->merge(['phone_number' => null]);
+            }
+        }
+
         $validated = $request->validate([
-            'name' => 'required|string|max:255',
-            'email' => 'required|email|unique:auth_users,email',
+            'name' => [
+                'required',
+                'string',
+                'min:3',
+                'max:70',
+                'regex:/^[a-zA-Z]+(?:[\' -][a-zA-Z]+)+$/',
+            ],
+            'email' => [
+                'required',
+                'string',
+                'email:rfc',
+                'max:100',
+                'regex:/^[a-zA-Z0-9._%+-]+@[a-zA-Z0-9.-]+\.[a-zA-Z]{2,}$/',
+                'unique:auth_users,email',
+            ],
             'password' => 'required|string|min:8',
-            'phone_number' => 'nullable|string|max:20',
+            'phone_number' => [
+                'nullable',
+                'string',
+                'regex:/^(?:\+?251|0)(9\d{8}|7\d{8})$/',
+            ],
             'role' => ['required', 'string', Rule::in($this->assignableRoleNames())],
             'plant_id' => 'nullable|integer|exists:org_plants,id',
             'department_id' => 'nullable|integer|exists:org_departments,id',
             'tenant_id' => 'nullable|integer|exists:org_tenants,id',
+        ], [
+            'name.regex' => 'Full name must contain first and last name using only letters, spaces, hyphens, and apostrophes.',
+            'name.min' => 'Full name must be at least 3 characters.',
+            'name.max' => 'Full name must not exceed 70 characters.',
+            'email.regex' => 'Please provide a valid email address.',
+            'phone_number.regex' => 'Phone number must start with +2519/09 (Ethio Telecom) or +2517/07 (Safaricom) followed by 8 digits.',
         ]);
 
         $scope = $this->scope();
@@ -232,13 +268,46 @@ class UserController extends Controller
     {
         $this->assertTargetManageable($user);
 
+        if ($request->has('phone_number')) {
+            $rawPhone = $request->input('phone_number');
+            if ($rawPhone !== null && trim((string) $rawPhone) !== '') {
+                $cleanedPhone = preg_replace('/[\s\-\(\)]/', '', trim((string) $rawPhone));
+                $request->merge(['phone_number' => $cleanedPhone]);
+            } else {
+                $request->merge(['phone_number' => null]);
+            }
+        }
+
         $validated = $request->validate([
-            'name' => 'required|string|max:255',
-            'email' => ['required', 'email', Rule::unique('auth_users', 'email')->ignore($user->id)],
-            'phone_number' => 'nullable|string|max:20',
+            'name' => [
+                'required',
+                'string',
+                'min:3',
+                'max:70',
+                'regex:/^[a-zA-Z]+(?:[\' -][a-zA-Z]+)+$/',
+            ],
+            'email' => [
+                'required',
+                'string',
+                'email:rfc',
+                'max:100',
+                'regex:/^[a-zA-Z0-9._%+-]+@[a-zA-Z0-9.-]+\.[a-zA-Z]{2,}$/',
+                Rule::unique('auth_users', 'email')->ignore($user->id),
+            ],
+            'phone_number' => [
+                'nullable',
+                'string',
+                'regex:/^(?:\+?251|0)(9\d{8}|7\d{8})$/',
+            ],
             'role' => ['required', 'string', Rule::in($this->assignableRoleNames())],
             'plant_id' => 'nullable|integer|exists:org_plants,id',
             'is_active' => 'sometimes|boolean',
+        ], [
+            'name.regex' => 'Full name must contain first and last name using only letters, spaces, hyphens, and apostrophes.',
+            'name.min' => 'Full name must be at least 3 characters.',
+            'name.max' => 'Full name must not exceed 70 characters.',
+            'email.regex' => 'Please provide a valid email address.',
+            'phone_number.regex' => 'Phone number must start with +2519/09 (Ethio Telecom) or +2517/07 (Safaricom) followed by 8 digits.',
         ]);
 
         $this->assertRelationInScope($validated);
@@ -314,7 +383,7 @@ class UserController extends Controller
         $assignable = config("access.assignable_roles.{$key}", []);
 
         if ($assignable === '*') {
-            return Role::orderBy('name')->pluck('name')->all();
+            return Role::where('name', '!=', 'Super Admin')->orderBy('name')->pluck('name')->all();
         }
 
         return $assignable;
@@ -349,6 +418,13 @@ class UserController extends Controller
      */
     private function assertTargetManageable(User $user): void
     {
+        if ($user->hasRole('Super Admin')) {
+            abort(response()->json([
+                'status' => 'error',
+                'message' => 'Super Admin accounts cannot be managed from this screen.',
+            ], 403));
+        }
+
         if ($this->scopeIsGlobal()) {
             return;
         }
