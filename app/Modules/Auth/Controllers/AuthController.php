@@ -5,9 +5,14 @@ namespace App\Modules\Auth\Controllers;
 use App\Foundation\Uploads\ImageStorage;
 use App\Http\Controllers\Controller;
 use App\Modules\Auth\Models\User;
+use App\Modules\Auth\Notifications\ResetPasswordOtpNotification;
+use Illuminate\Auth\Events\PasswordReset;
 use Illuminate\Http\Request;
 use Illuminate\Http\JsonResponse;
+use Illuminate\Support\Carbon;
+use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Hash;
+use Illuminate\Support\Facades\Password;
 use Illuminate\Validation\Rule;
 use Illuminate\Validation\ValidationException;
 
@@ -88,16 +93,49 @@ class AuthController extends Controller
     {
         $user = $request->user();
 
+        if ($request->has('phone_number')) {
+            $rawPhone = $request->input('phone_number');
+            if ($rawPhone !== null && trim((string) $rawPhone) !== '') {
+                $cleanedPhone = preg_replace('/[\s\-\(\)]/', '', trim((string) $rawPhone));
+                $request->merge(['phone_number' => $cleanedPhone]);
+            } else {
+                $request->merge(['phone_number' => null]);
+            }
+        }
+
         $validated = $request->validate([
-            'name' => ['required', 'string', 'max:255'],
-            'email' => ['required', 'email', 'max:255', Rule::unique('auth_users', 'email')->ignore($user->id)],
-            'phone_number' => ['nullable', 'string', 'max:25'],
+            'name' => [
+                'required',
+                'string',
+                'min:3',
+                'max:70',
+                'regex:/^[a-zA-Z]+(?:[\' -][a-zA-Z]+)+$/',
+            ],
+            'email' => [
+                'required',
+                'string',
+                'email:rfc',
+                'max:100',
+                'regex:/^[a-zA-Z0-9._%+-]+@[a-zA-Z0-9.-]+\.[a-zA-Z]{2,}$/',
+                Rule::unique('auth_users', 'email')->ignore($user->id),
+            ],
+            'phone_number' => [
+                'nullable',
+                'string',
+                'regex:/^(?:\+?251|0)(9\d{8}|7\d{8})$/',
+            ],
             'avatar' => ['nullable', 'image', 'mimes:jpeg,png,jpg,webp', 'max:3072'],
             'remove_avatar' => ['nullable'],
+        ], [
+            'name.regex' => 'Full name must contain first and last name using only letters, spaces, hyphens, and apostrophes.',
+            'name.min' => 'Full name must be at least 3 characters.',
+            'name.max' => 'Full name must not exceed 70 characters.',
+            'email.regex' => 'Please provide a valid email address.',
+            'phone_number.regex' => 'Phone number must start with +2519/09 (Ethio Telecom) or +2517/07 (Safaricom) followed by 8 digits.',
         ]);
 
-        $user->name = $validated['name'];
-        $user->email = $validated['email'];
+        $user->name = trim($validated['name']);
+        $user->email = trim($validated['email']);
         $user->phone_number = $validated['phone_number'] ?? null;
 
         $removeAvatar = filter_var($request->input('remove_avatar'), FILTER_VALIDATE_BOOLEAN);
@@ -155,6 +193,99 @@ class AuthController extends Controller
         return response()->json([
             'status' => 'success',
             'message' => 'Password updated successfully',
+        ]);
+    }
+
+    /**
+     * Generate & Send 6-digit OTP to User's Email
+     */
+    public function forgotPassword(Request $request): JsonResponse
+    {
+        $request->validate([
+            'email' => ['required', 'email'],
+        ]);
+
+        $email = $request->email;
+        $user = User::where('email', $email)->first();
+
+        // Cryptographically random 6-digit OTP (e.g. 849201)
+        $otp = sprintf('%06d', random_int(100000, 999999));
+
+        DB::table('password_reset_tokens')->updateOrInsert(
+            ['email' => $email],
+            [
+                'token' => Hash::make($otp),
+                'created_at' => now(),
+            ]
+        );
+
+        if ($user) {
+            $user->notify(new ResetPasswordOtpNotification($otp));
+        }
+
+        // Always return generic message to prevent employee email scraping
+        return response()->json([
+            'status' => 'success',
+            'message' => 'A 6-digit verification code has been dispatched to your corporate email address.',
+        ]);
+    }
+
+    /**
+     * Verify 6-digit OTP & Reset Password
+     */
+    public function resetPassword(Request $request): JsonResponse
+    {
+        $request->validate([
+            'email' => ['required', 'email'],
+            'otp' => ['required', 'string', 'size:6'],
+            'password' => ['required', 'string', 'min:8', 'confirmed'],
+        ]);
+
+        $email = $request->email;
+        $otp = $request->otp;
+
+        $record = DB::table('password_reset_tokens')->where('email', $email)->first();
+
+        if (! $record) {
+            throw ValidationException::withMessages([
+                'otp' => ['No active verification code found for this email. Please request a new code.'],
+            ]);
+        }
+
+        // Check 15-minute OTP expiration
+        if (Carbon::parse($record->created_at)->addMinutes(15)->isPast()) {
+            DB::table('password_reset_tokens')->where('email', $email)->delete();
+            throw ValidationException::withMessages([
+                'otp' => ['Verification code has expired (15-minute limit). Please request a new code.'],
+            ]);
+        }
+
+        // Check OTP match
+        if (! Hash::check($otp, $record->token)) {
+            throw ValidationException::withMessages([
+                'otp' => ['The 6-digit verification code entered is incorrect. Please check your email and try again.'],
+            ]);
+        }
+
+        $user = User::where('email', $email)->first();
+        if (! $user) {
+            throw ValidationException::withMessages([
+                'email' => ['User account not found.'],
+            ]);
+        }
+
+        $user->password = Hash::make($request->password);
+        $user->save();
+
+        // Revoke single-use OTP
+        DB::table('password_reset_tokens')->where('email', $email)->delete();
+
+        // Invalidate all existing Sanctum bearer tokens
+        $user->tokens()->delete();
+
+        return response()->json([
+            'status' => 'success',
+            'message' => 'Your password has been successfully reset. Please sign in with your new credentials.',
         ]);
     }
 

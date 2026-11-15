@@ -5,6 +5,7 @@ namespace App\Modules\Auth\Controllers;
 use App\Foundation\Tenancy\DataScope;
 use App\Http\Controllers\Controller;
 use App\Modules\Auth\Models\ShiftTemplate;
+use App\Modules\Auth\Models\GroupShiftSchedule;
 use App\Modules\Auth\Models\User;
 use App\Modules\Auth\Models\UserShiftSchedule;
 use App\Modules\Auth\Services\ShiftResolutionService;
@@ -149,6 +150,156 @@ class UserShiftScheduleController extends Controller
                 'to_week_start' => $to->toDateString(),
                 'copied' => $copied,
                 'replaced' => $replaced,
+            ],
+        ]);
+    }
+
+    /**
+     * Flexible multi-week/multi-date schedule replication.
+     * Replicates a source schedule window (e.g. 7 days or custom range)
+     * across a target window (e.g. 1 week, 2 weeks, full month, etc.),
+     * cycling through the source pattern day-by-day.
+     */
+    public function replicate(Request $request): JsonResponse
+    {
+        $validated = $request->validate([
+            'source_start' => ['required', 'date'],
+            'source_end' => ['required', 'date', 'after_or_equal:source_start'],
+            'target_start' => ['required', 'date'],
+            'target_end' => ['required', 'date', 'after_or_equal:target_start'],
+            'copy_crew_schedules' => ['nullable', 'boolean'],
+            'copy_staff_overrides' => ['nullable', 'boolean'],
+            'plant_id' => ['nullable', 'integer', 'exists:org_plants,id'],
+        ]);
+
+        $scope = $this->scope();
+        $plantId = $scope->plantId ?: ($validated['plant_id'] ?? null);
+
+        $sourceStart = Carbon::parse($validated['source_start'])->startOfDay();
+        $sourceEnd = Carbon::parse($validated['source_end'])->startOfDay();
+        $targetStart = Carbon::parse($validated['target_start'])->startOfDay();
+        $targetEnd = Carbon::parse($validated['target_end'])->startOfDay();
+
+        $copyCrew = $validated['copy_crew_schedules'] ?? true;
+        $copyStaff = $validated['copy_staff_overrides'] ?? true;
+
+        $sourceDaysCount = $sourceStart->diffInDays($sourceEnd) + 1;
+
+        [$crewCount, $staffCount] = DB::transaction(function () use (
+            $sourceStart,
+            $sourceEnd,
+            $targetStart,
+            $targetEnd,
+            $sourceDaysCount,
+            $copyCrew,
+            $copyStaff,
+            $plantId
+        ) {
+            $crewReplicated = 0;
+            $staffReplicated = 0;
+
+            // 1. Crew Matrix Schedules
+            if ($copyCrew) {
+                $crewSourceQuery = GroupShiftSchedule::query()
+                    ->when($plantId, fn ($q) => $q->where('plant_id', $plantId))
+                    ->whereBetween('schedule_date', [$sourceStart->toDateString(), $sourceEnd->toDateString()]);
+
+                $sourceCrewRows = $crewSourceQuery->get();
+
+                // Delete existing in target range
+                GroupShiftSchedule::query()
+                    ->when($plantId, fn ($q) => $q->where('plant_id', $plantId))
+                    ->whereBetween('schedule_date', [$targetStart->toDateString(), $targetEnd->toDateString()])
+                    ->delete();
+
+                // Group source rows by relative day offset from $sourceStart (0 to $sourceDaysCount - 1)
+                $crewByOffset = [];
+                foreach ($sourceCrewRows as $row) {
+                    $rowDate = Carbon::parse($row->schedule_date)->startOfDay();
+                    $offset = $sourceStart->diffInDays($rowDate);
+                    $crewByOffset[$offset][] = $row;
+                }
+
+                // Iterate through target dates
+                $curr = $targetStart->copy();
+                $targetIndex = 0;
+                while ($curr->lte($targetEnd)) {
+                    $sourceOffset = $targetIndex % $sourceDaysCount;
+                    if (isset($crewByOffset[$sourceOffset])) {
+                        foreach ($crewByOffset[$sourceOffset] as $src) {
+                            GroupShiftSchedule::create([
+                                'tenant_id' => $src->tenant_id,
+                                'plant_id' => $src->plant_id,
+                                'shift_group_id' => $src->shift_group_id,
+                                'shift_template_id' => $src->shift_template_id,
+                                'is_rest_day' => $src->is_rest_day,
+                                'schedule_date' => $curr->toDateString(),
+                            ]);
+                            $crewReplicated++;
+                        }
+                    }
+                    $curr->addDay();
+                    $targetIndex++;
+                }
+            }
+
+            // 2. Individual Staff Overrides
+            if ($copyStaff) {
+                $staffSourceQuery = UserShiftSchedule::query()
+                    ->when($plantId, fn ($q) => $q->where('plant_id', $plantId))
+                    ->whereBetween('work_date', [$sourceStart->toDateString(), $sourceEnd->toDateString()]);
+
+                $sourceStaffRows = $staffSourceQuery->get();
+
+                // Delete existing in target range
+                UserShiftSchedule::query()
+                    ->when($plantId, fn ($q) => $q->where('plant_id', $plantId))
+                    ->whereBetween('work_date', [$targetStart->toDateString(), $targetEnd->toDateString()])
+                    ->delete();
+
+                // Group source rows by relative day offset
+                $staffByOffset = [];
+                foreach ($sourceStaffRows as $row) {
+                    $rowDate = Carbon::parse($row->work_date)->startOfDay();
+                    $offset = $sourceStart->diffInDays($rowDate);
+                    $staffByOffset[$offset][] = $row;
+                }
+
+                $curr = $targetStart->copy();
+                $targetIndex = 0;
+                while ($curr->lte($targetEnd)) {
+                    $sourceOffset = $targetIndex % $sourceDaysCount;
+                    if (isset($staffByOffset[$sourceOffset])) {
+                        foreach ($staffByOffset[$sourceOffset] as $src) {
+                            UserShiftSchedule::create([
+                                'tenant_id' => $src->tenant_id,
+                                'plant_id' => $src->plant_id,
+                                'user_id' => $src->user_id,
+                                'shift_template_id' => $src->shift_template_id,
+                                'is_rest_day' => $src->is_rest_day,
+                                'work_date' => $curr->toDateString(),
+                            ]);
+                            $staffReplicated++;
+                        }
+                    }
+                    $curr->addDay();
+                    $targetIndex++;
+                }
+            }
+
+            return [$crewReplicated, $staffReplicated];
+        });
+
+        return response()->json([
+            'status' => 'success',
+            'message' => "Schedule successfully replicated ({$crewCount} crew assignments, {$staffCount} staff assignments).",
+            'data' => [
+                'source_start' => $sourceStart->toDateString(),
+                'source_end' => $sourceEnd->toDateString(),
+                'target_start' => $targetStart->toDateString(),
+                'target_end' => $targetEnd->toDateString(),
+                'crew_schedules_replicated' => $crewCount,
+                'staff_overrides_replicated' => $staffCount,
             ],
         ]);
     }

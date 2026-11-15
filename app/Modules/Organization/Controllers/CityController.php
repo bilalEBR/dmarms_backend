@@ -23,12 +23,14 @@ class CityController extends Controller
     {
         $validated = $request->validate([
             'name' => ['required', 'string', 'max:255', 'unique:org_cities,name'],
+            'region' => ['required', 'string', 'max:255'],
             'country' => ['nullable', 'string', 'max:255'],
         ]);
 
         $city = City::create([
             'name' => trim($validated['name']),
-            'country' => trim($validated['country'] ?? '') ?: 'Ethiopia',
+            'region' => trim($validated['region']),
+            'country' => 'Ethiopia',
         ]);
 
         return response()->json(['status' => 'success', 'data' => $city], 201);
@@ -46,6 +48,7 @@ class CityController extends Controller
                 'max:255',
                 Rule::unique('org_cities', 'name')->ignore($city->id),
             ],
+            'region' => ['sometimes', 'required', 'string', 'max:255'],
             'country' => ['sometimes', 'nullable', 'string', 'max:255'],
         ]);
 
@@ -53,8 +56,12 @@ class CityController extends Controller
             $validated['name'] = trim($validated['name']);
         }
 
+        if (array_key_exists('region', $validated)) {
+            $validated['region'] = trim($validated['region']);
+        }
+
         if (array_key_exists('country', $validated)) {
-            $validated['country'] = trim($validated['country'] ?? '') ?: 'Ethiopia';
+            $validated['country'] = 'Ethiopia';
         }
 
         $city->update($validated);

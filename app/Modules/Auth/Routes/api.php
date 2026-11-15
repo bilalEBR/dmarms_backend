@@ -10,6 +10,8 @@ use App\Modules\Auth\Controllers\GroupShiftScheduleController;
 
 // Public Auth Endpoints
 Route::post('/login', [AuthController::class, 'login']);
+Route::post('/forgot-password', [AuthController::class, 'forgotPassword']);
+Route::post('/reset-password', [AuthController::class, 'resetPassword']);
 
 // Protected Auth Endpoints (Requires Sanctum Bearer Token)
 Route::middleware('auth:sanctum')->group(function () {
@@ -82,6 +84,8 @@ Route::middleware('auth:sanctum')->group(function () {
     Route::post('/shift-assignments/bulk', [UserShiftScheduleController::class, 'bulk'])
         ->middleware('permission:shifts.assign');
     Route::post('/shift-assignments/copy-week', [UserShiftScheduleController::class, 'copyWeek'])
+        ->middleware('permission:shifts.assign');
+    Route::post('/shift-assignments/replicate', [UserShiftScheduleController::class, 'replicate'])
         ->middleware('permission:shifts.assign');
     Route::delete('/shift-assignments/{assignment}', [UserShiftScheduleController::class, 'destroy'])
         ->middleware('permission:shifts.assign');
