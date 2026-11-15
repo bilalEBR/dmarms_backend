@@ -16,8 +16,66 @@ class AssetCategoryController extends Controller
     {
         $query = AssetCategory::withCount('assets')->orderBy('name');
 
-        if (! $request->boolean('include_inactive')) {
+        $search = trim((string) $request->query('search', ''));
+        if ($search !== '') {
+            $query->where(function ($builder) use ($search) {
+                $like = '%' . $search . '%';
+                $builder->where('name', 'like', $like)
+                    ->orWhere('description', 'like', $like);
+            });
+        }
+
+        $status = $request->query('status');
+        if ($status === 'active') {
             $query->where('is_active', true);
+        } elseif ($status === 'inactive') {
+            $query->where('is_active', false);
+        } elseif (! $request->boolean('include_inactive')) {
+            $query->where('is_active', true);
+        }
+
+        $plantId = $request->query('plant_id');
+        if ($plantId && $plantId !== 'all') {
+            $query->whereHas('assets', function ($builder) use ($plantId) {
+                $builder->where('plant_id', $plantId);
+            });
+            $query->withCount(['assets' => function ($builder) use ($plantId) {
+                $builder->where('plant_id', $plantId);
+            }]);
+        }
+
+        if ($request->has('page') || $request->has('per_page') || $request->boolean('paginate')) {
+            $perPage = (int) $request->query('per_page', 10);
+            $perPage = max(1, min($perPage, 100));
+
+            $categories = $query->paginate($perPage);
+
+            $statsTotal = AssetCategory::query();
+            $statsActive = AssetCategory::where('is_active', true);
+            $statsInactive = AssetCategory::where('is_active', false);
+            if ($plantId && $plantId !== 'all') {
+                $statsTotal->whereHas('assets', fn ($q) => $q->where('plant_id', $plantId));
+                $statsActive->whereHas('assets', fn ($q) => $q->where('plant_id', $plantId));
+                $statsInactive->whereHas('assets', fn ($q) => $q->where('plant_id', $plantId));
+            }
+
+            return response()->json([
+                'status' => 'success',
+                'data' => $categories->items(),
+                'meta' => [
+                    'current_page' => $categories->currentPage(),
+                    'last_page' => $categories->lastPage(),
+                    'per_page' => $categories->perPage(),
+                    'total' => $categories->total(),
+                    'from' => $categories->firstItem(),
+                    'to' => $categories->lastItem(),
+                    'stats' => [
+                        'total' => $statsTotal->count(),
+                        'active' => $statsActive->count(),
+                        'inactive' => $statsInactive->count(),
+                    ],
+                ],
+            ]);
         }
 
         return response()->json(['status' => 'success', 'data' => $query->get()]);

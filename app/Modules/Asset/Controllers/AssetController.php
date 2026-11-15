@@ -27,13 +27,80 @@ class AssetController extends Controller
     /**
      * Get list of all machines visible to the caller.
      */
-    public function index(): JsonResponse
+    public function index(Request $request): JsonResponse
     {
-        $assets = AssetItem::with(['category', 'plant', 'department'])
-            ->orderBy('name')
-            ->get();
+        $query = AssetItem::with(['category', 'plant', 'department']);
 
-        return response()->json(['status' => 'success', 'data' => $assets]);
+        $search = trim((string) $request->query('search', ''));
+        if ($search !== '') {
+            $query->where(function ($builder) use ($search) {
+                $like = '%' . $search . '%';
+                $builder->where('name', 'like', $like)
+                    ->orWhere('serial_number', 'like', $like)
+                    ->orWhere('qr_code_uid', 'like', $like)
+                    ->orWhere('manufacturer', 'like', $like)
+                    ->orWhere('model_number', 'like', $like)
+                    ->orWhereHas('category', fn ($q) => $q->where('name', 'like', $like))
+                    ->orWhereHas('department', fn ($q) => $q->where('department_name', 'like', $like))
+                    ->orWhereHas('plant', fn ($q) => $q->where('plant_name', 'like', $like));
+            });
+        }
+
+        $categoryId = $request->query('category_id');
+        if ($categoryId && $categoryId !== 'all') {
+            $query->where('asset_category_id', $categoryId);
+        }
+
+        $plantId = $request->query('plant_id');
+        if ($plantId && $plantId !== 'all') {
+            $query->where('plant_id', $plantId);
+        }
+
+        $status = $request->query('status');
+        if ($status && $status !== 'all') {
+            $query->where('status', $status);
+        }
+
+        if ($request->has('page') || $request->has('per_page') || $request->boolean('paginate')) {
+            $perPage = (int) $request->query('per_page', 10);
+            $perPage = max(1, min($perPage, 100));
+
+            $assets = $query->orderBy('name')->paginate($perPage);
+
+            return response()->json([
+                'status' => 'success',
+                'data' => $assets->items(),
+                'meta' => [
+                    'current_page' => $assets->currentPage(),
+                    'last_page' => $assets->lastPage(),
+                    'per_page' => $assets->perPage(),
+                    'total' => $assets->total(),
+                    'from' => $assets->firstItem(),
+                    'to' => $assets->lastItem(),
+                    'stats' => $this->assetStats($plantId),
+                ],
+            ]);
+        }
+
+        return response()->json([
+            'status' => 'success',
+            'data' => $query->orderBy('name')->get(),
+        ]);
+    }
+
+    private function assetStats(?string $plantId = null): array
+    {
+        $base = AssetItem::query();
+        if ($plantId && $plantId !== 'all') {
+            $base->where('plant_id', $plantId);
+        }
+
+        return [
+            'total' => (clone $base)->count(),
+            'operating' => (clone $base)->where('status', 'Operating')->count(),
+            'breakdown' => (clone $base)->where('status', 'Breakdown')->count(),
+            'in_maintenance' => (clone $base)->where('status', 'In-Maintenance')->count(),
+        ];
     }
 
     /**
