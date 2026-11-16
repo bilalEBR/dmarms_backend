@@ -35,6 +35,7 @@ class WorkOrderController extends Controller
     public function index(Request $request): JsonResponse
     {
         $filters = $request->validate([
+            'search' => ['nullable', 'string', 'max:255'],
             'assigned_tech_id' => ['nullable', 'integer', 'exists:auth_users,id'],
             'reported_by_user_id' => ['nullable', 'integer', 'exists:auth_users,id'],
             'status' => ['nullable', Rule::in([
@@ -60,6 +61,9 @@ class WorkOrderController extends Controller
             'assigned_to_me' => ['nullable', 'boolean'],
             'reported_by_me' => ['nullable', 'boolean'],
             'active' => ['nullable', 'boolean'],
+            'page' => ['nullable', 'integer', 'min:1'],
+            'per_page' => ['nullable', 'integer', 'min:1', 'max:100'],
+            'paginate' => ['nullable', 'boolean'],
         ]);
 
         $query = WorkOrder::with([
@@ -71,6 +75,25 @@ class WorkOrderController extends Controller
             'photos',
             'downtimeRecord',
         ])->latest();
+
+        $search = trim((string) $request->query('search', ''));
+        if ($search !== '') {
+            $like = '%' . $search . '%';
+            $query->where(function ($builder) use ($like) {
+                $builder->where('work_order_number', 'like', $like)
+                    ->orWhere('issue_description', 'like', $like)
+                    ->orWhereHas('assetItem', function ($asset) use ($like) {
+                        $asset->where('name', 'like', $like)
+                            ->orWhere('serial_number', 'like', $like);
+                    })
+                    ->orWhereHas('assignedTech', function ($tech) use ($like) {
+                        $tech->where('name', 'like', $like);
+                    })
+                    ->orWhereHas('reportedBy', function ($reporter) use ($like) {
+                        $reporter->where('name', 'like', $like);
+                    });
+            });
+        }
 
         foreach ([
             'assigned_tech_id',
@@ -97,6 +120,43 @@ class WorkOrderController extends Controller
 
         if ($request->boolean('active')) {
             $query->whereIn('status', WorkOrder::OPEN_STATUSES);
+        }
+
+        if ($request->has('page') || $request->has('per_page') || $request->boolean('paginate')) {
+            $perPage = (int) $request->query('per_page', 10);
+            $perPage = max(1, min($perPage, 100));
+
+            $paginated = $query->paginate($perPage);
+
+            $statsBase = WorkOrder::query();
+            $statsOpen = (clone $statsBase)->whereIn('status', WorkOrder::OPEN_STATUSES)->count();
+            $statsVerification = (clone $statsBase)->where('status', WorkOrder::STATUS_READY_FOR_VERIFICATION)->count();
+            $statsClosure = (clone $statsBase)->where('status', WorkOrder::STATUS_READY_FOR_CLOSURE)->count();
+            $statsCompleted = (clone $statsBase)->where('status', WorkOrder::STATUS_COMPLETED)->count();
+
+            $items = collect($paginated->items())
+                ->map(fn (WorkOrder $workOrder) => $this->presenter->list($workOrder, $request->user()))
+                ->values()
+                ->all();
+
+            return response()->json([
+                'status' => 'success',
+                'data' => $items,
+                'meta' => [
+                    'current_page' => $paginated->currentPage(),
+                    'last_page' => $paginated->lastPage(),
+                    'per_page' => $paginated->perPage(),
+                    'total' => $paginated->total(),
+                    'from' => $paginated->firstItem(),
+                    'to' => $paginated->lastItem(),
+                    'stats' => [
+                        'open' => $statsOpen,
+                        'verification' => $statsVerification,
+                        'closure' => $statsClosure,
+                        'completed' => $statsCompleted,
+                    ],
+                ],
+            ]);
         }
 
         $workOrders = $query->get();

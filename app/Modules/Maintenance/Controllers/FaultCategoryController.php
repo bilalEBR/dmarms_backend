@@ -18,8 +18,64 @@ class FaultCategoryController extends Controller
             ->withCount('workOrders')
             ->orderBy('name');
 
-        if (! $request->boolean('include_inactive')) {
+        $search = trim((string) $request->query('search', ''));
+        if ($search !== '') {
+            $query->where(function ($builder) use ($search) {
+                $like = '%' . $search . '%';
+                $builder->where('name', 'like', $like)
+                    ->orWhere('description', 'like', $like)
+                    ->orWhereHas('plant', function ($plantQuery) use ($like) {
+                        $plantQuery->where('plant_name', 'like', $like);
+                    });
+            });
+        }
+
+        $status = $request->query('status');
+        if ($status === 'active') {
             $query->where('is_active', true);
+        } elseif ($status === 'inactive') {
+            $query->where('is_active', false);
+        } elseif (! $request->boolean('include_inactive')) {
+            $query->where('is_active', true);
+        }
+
+        $plantId = $request->query('plant_id');
+        if ($plantId && $plantId !== 'all') {
+            $query->where('plant_id', $plantId);
+        }
+
+        if ($request->has('page') || $request->has('per_page') || $request->boolean('paginate')) {
+            $perPage = (int) $request->query('per_page', 10);
+            $perPage = max(1, min($perPage, 100));
+
+            $categories = $query->paginate($perPage);
+
+            $statsTotal = FaultCategory::query();
+            $statsActive = FaultCategory::where('is_active', true);
+            $statsInactive = FaultCategory::where('is_active', false);
+            if ($plantId && $plantId !== 'all') {
+                $statsTotal->where('plant_id', $plantId);
+                $statsActive->where('plant_id', $plantId);
+                $statsInactive->where('plant_id', $plantId);
+            }
+
+            return response()->json([
+                'status' => 'success',
+                'data' => $categories->items(),
+                'meta' => [
+                    'current_page' => $categories->currentPage(),
+                    'last_page' => $categories->lastPage(),
+                    'per_page' => $categories->perPage(),
+                    'total' => $categories->total(),
+                    'from' => $categories->firstItem(),
+                    'to' => $categories->lastItem(),
+                    'stats' => [
+                        'total' => $statsTotal->count(),
+                        'active' => $statsActive->count(),
+                        'inactive' => $statsInactive->count(),
+                    ],
+                ],
+            ]);
         }
 
         return response()->json(['status' => 'success', 'data' => $query->get()]);

@@ -27,6 +27,8 @@ class SparePartController extends Controller
                 ->whereColumn('stock_quantity', '<=', 'minimum_stock_level')
                 ->count(),
             'imported' => (clone $base)->where('is_imported', true)->count(),
+            'local' => (clone $base)->where('is_imported', false)->count(),
+            'out_of_stock' => (clone $base)->where('stock_quantity', '<=', 0)->count(),
         ];
 
         $query = (clone $base)
@@ -34,19 +36,70 @@ class SparePartController extends Controller
             ->orderBy('part_name');
 
         if ($search = trim((string) $request->query('search', ''))) {
-            $query->where('part_name', 'like', "%{$search}%");
+            $like = "%{$search}%";
+            $query->where(function ($builder) use ($like) {
+                $builder->where('part_name', 'like', $like)
+                    ->orWhereHas('category', function ($cat) use ($like) {
+                        $cat->where('name', 'like', $like);
+                    })
+                    ->orWhereHas('plant', function ($plant) use ($like) {
+                        $plant->where('plant_name', 'like', $like);
+                    });
+            });
         }
 
-        if ($request->filled('spare_part_category_id')) {
+        if ($request->filled('spare_part_category_id') && $request->query('spare_part_category_id') !== 'all') {
             $query->where('spare_part_category_id', $request->integer('spare_part_category_id'));
         }
 
-        if ($request->boolean('low_stock')) {
+        if ($request->filled('plant_id') && $request->query('plant_id') !== 'all') {
+            $query->where('plant_id', $request->integer('plant_id'));
+        }
+
+        // Serverside stock filter
+        $stockStatus = $request->query('stock_status');
+        if ($stockStatus === 'out') {
+            $query->where('stock_quantity', '<=', 0);
+        } elseif ($stockStatus === 'low') {
+            $query->where('stock_quantity', '>', 0)
+                ->whereColumn('stock_quantity', '<=', 'minimum_stock_level');
+        } elseif ($stockStatus === 'ok') {
+            $query->whereColumn('stock_quantity', '>', 'minimum_stock_level');
+        } elseif ($request->boolean('low_stock')) {
             $query->whereColumn('stock_quantity', '<=', 'minimum_stock_level');
         }
 
-        if ($request->has('is_imported')) {
-            $query->where('is_imported', $request->boolean('is_imported'));
+        // Serverside source filter (local vs imported)
+        $source = $request->query('source');
+        if ($source === 'imported') {
+            $query->where('is_imported', true);
+        } elseif ($source === 'local') {
+            $query->where('is_imported', false);
+        } elseif ($request->has('is_imported')) {
+            $query->where('is_imported', filter_var($request->query('is_imported'), FILTER_VALIDATE_BOOLEAN));
+        }
+
+        if ($request->has('page') || $request->has('per_page') || $request->boolean('paginate')) {
+            $perPage = (int) $request->query('per_page', 10);
+            $perPage = max(1, min($perPage, 100));
+
+            $paginated = $query->paginate($perPage);
+
+            return response()->json([
+                'status' => 'success',
+                'data' => $paginated->items(),
+                'meta' => [
+                    'current_page' => $paginated->currentPage(),
+                    'last_page' => $paginated->lastPage(),
+                    'per_page' => $paginated->perPage(),
+                    'total' => $paginated->total(),
+                    'from' => $paginated->firstItem(),
+                    'to' => $paginated->lastItem(),
+                    'stats' => $meta,
+                    'low_stock' => $meta['low_stock'],
+                    'imported' => $meta['imported'],
+                ],
+            ]);
         }
 
         return response()->json([

@@ -24,8 +24,39 @@ class PreventiveScheduleController extends Controller
         $query = PreventiveSchedule::with(['assetItem.department', 'assetItem.plant', 'assignedTech'])
             ->orderBy('next_due_date', 'asc');
 
-        if ($request->has('is_active')) {
+        $search = trim((string) $request->query('search', ''));
+        if ($search !== '') {
+            $like = '%' . $search . '%';
+            $query->where(function ($builder) use ($like) {
+                $builder->where('title', 'like', $like)
+                    ->orWhereHas('assetItem', function ($asset) use ($like) {
+                        $asset->where('name', 'like', $like)
+                            ->orWhere('serial_number', 'like', $like)
+                            ->orWhereHas('department', function ($dept) use ($like) {
+                                $dept->where('name', 'like', $like);
+                            });
+                    })
+                    ->orWhereHas('assignedTech', function ($tech) use ($like) {
+                        $tech->where('name', 'like', $like);
+                    });
+            });
+        }
+
+        $status = $request->query('status');
+        if ($status === 'active') {
+            $query->where('is_active', true);
+        } elseif ($status === 'paused') {
+            $query->where('is_active', false);
+        } elseif ($status === 'overdue') {
+            $query->where('is_active', true)->where('next_due_date', '<', Carbon::today());
+        } elseif ($status === 'due_soon') {
+            $query->where('is_active', true)->whereBetween('next_due_date', [Carbon::today(), Carbon::today()->addDays(2)]);
+        } elseif ($request->has('is_active')) {
             $query->where('is_active', filter_var($request->query('is_active'), FILTER_VALIDATE_BOOLEAN));
+        }
+
+        if ($request->filled('frequency_type') && $request->query('frequency_type') !== 'all') {
+            $query->where('frequency_type', $request->query('frequency_type'));
         }
 
         if ($request->filled('asset_item_id')) {
@@ -34,6 +65,44 @@ class PreventiveScheduleController extends Controller
 
         if ($request->filled('assigned_tech_id')) {
             $query->where('assigned_tech_id', $request->query('assigned_tech_id'));
+        }
+
+        if ($request->filled('plant_id') && $request->query('plant_id') !== 'all') {
+            $query->where('plant_id', $request->query('plant_id'));
+        }
+
+        if ($request->has('page') || $request->has('per_page') || $request->boolean('paginate')) {
+            $perPage = (int) $request->query('per_page', 10);
+            $perPage = max(1, min($perPage, 100));
+
+            $paginated = $query->paginate($perPage);
+
+            $statsBase = PreventiveSchedule::query();
+            $statsTotal = (clone $statsBase)->count();
+            $statsActive = (clone $statsBase)->where('is_active', true)->count();
+            $statsPaused = (clone $statsBase)->where('is_active', false)->count();
+            $statsOverdue = (clone $statsBase)->where('is_active', true)->where('next_due_date', '<', Carbon::today())->count();
+            $statsDueSoon = (clone $statsBase)->where('is_active', true)->whereBetween('next_due_date', [Carbon::today(), Carbon::today()->addDays(2)])->count();
+
+            return response()->json([
+                'status' => 'success',
+                'data' => $paginated->items(),
+                'meta' => [
+                    'current_page' => $paginated->currentPage(),
+                    'last_page' => $paginated->lastPage(),
+                    'per_page' => $paginated->perPage(),
+                    'total' => $paginated->total(),
+                    'from' => $paginated->firstItem(),
+                    'to' => $paginated->lastItem(),
+                    'stats' => [
+                        'total' => $statsTotal,
+                        'active' => $statsActive,
+                        'paused' => $statsPaused,
+                        'overdue' => $statsOverdue,
+                        'dueSoon' => $statsDueSoon,
+                    ],
+                ],
+            ]);
         }
 
         return response()->json([
