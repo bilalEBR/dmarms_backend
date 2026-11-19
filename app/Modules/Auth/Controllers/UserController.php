@@ -229,7 +229,20 @@ class UserController extends Controller
                 'regex:/^(?:\+?251|0)(9\d{8}|7\d{8})$/',
             ],
             'role' => ['required', 'string', Rule::in($this->assignableRoleNames())],
-            'plant_id' => 'nullable|integer|exists:org_plants,id',
+            'plant_id' => [
+                Rule::requiredIf(function () use ($request) {
+                    $scope = $this->scope();
+                    if ($scope->isPlant() && $scope->plantId) {
+                        return false;
+                    }
+                    $role = $request->input('role');
+                    $roleScope = config('access.scopes.' . $role, config('access.default_scope', 'plant'));
+                    return $roleScope === 'plant';
+                }),
+                'nullable',
+                'integer',
+                'exists:org_plants,id',
+            ],
             'department_id' => 'nullable|integer|exists:org_departments,id',
             'tenant_id' => 'nullable|integer|exists:org_tenants,id',
         ], [
@@ -238,6 +251,8 @@ class UserController extends Controller
             'name.max' => 'Full name must not exceed 70 characters.',
             'email.regex' => 'Please provide a valid email address.',
             'phone_number.regex' => 'Phone number must start with +2519/09 (Ethio Telecom) or +2517/07 (Safaricom) followed by 8 digits.',
+            'plant_id.required' => 'A plant is required for this role.',
+            'plant_id.exists' => 'The selected plant is invalid or does not exist.',
         ]);
 
         $scope = $this->scope();
@@ -300,7 +315,20 @@ class UserController extends Controller
                 'regex:/^(?:\+?251|0)(9\d{8}|7\d{8})$/',
             ],
             'role' => ['required', 'string', Rule::in($this->assignableRoleNames())],
-            'plant_id' => 'nullable|integer|exists:org_plants,id',
+            'plant_id' => [
+                Rule::requiredIf(function () use ($request) {
+                    $scope = $this->scope();
+                    if ($scope->isPlant() && $scope->plantId) {
+                        return false;
+                    }
+                    $role = $request->input('role');
+                    $roleScope = config('access.scopes.' . $role, config('access.default_scope', 'plant'));
+                    return $roleScope === 'plant';
+                }),
+                'nullable',
+                'integer',
+                'exists:org_plants,id',
+            ],
             'is_active' => 'sometimes|boolean',
         ], [
             'name.regex' => 'Full name must contain first and last name using only letters, spaces, hyphens, and apostrophes.',
@@ -308,6 +336,8 @@ class UserController extends Controller
             'name.max' => 'Full name must not exceed 70 characters.',
             'email.regex' => 'Please provide a valid email address.',
             'phone_number.regex' => 'Phone number must start with +2519/09 (Ethio Telecom) or +2517/07 (Safaricom) followed by 8 digits.',
+            'plant_id.required' => 'A plant is required for this role.',
+            'plant_id.exists' => 'The selected plant is invalid or does not exist.',
         ]);
 
         $this->assertRelationInScope($validated);
