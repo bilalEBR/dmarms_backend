@@ -16,13 +16,59 @@ use Illuminate\Validation\Rule;
 
 class DepartmentController extends Controller
 {
-    public function index(): JsonResponse
+    public function index(Request $request): JsonResponse
     {
+        $query = Department::with('plant:id,plant_name')
+            ->withCount(['users', 'assets', 'workOrders'])
+            ->orderBy('department_name');
+
+        $search = trim((string) $request->query('search', ''));
+        if ($search !== '') {
+            $like = '%' . $search . '%';
+            $query->where(function ($builder) use ($like) {
+                $builder->where('department_name', 'like', $like)
+                    ->orWhereHas('plant', function ($plantQuery) use ($like) {
+                        $plantQuery->where('plant_name', 'like', $like);
+                    });
+            });
+        }
+
+        $plantId = $request->query('plant_id');
+        if ($plantId && $plantId !== 'all') {
+            $query->where('plant_id', $plantId);
+        }
+
+        if ($request->has('page') || $request->has('per_page') || $request->boolean('paginate')) {
+            $perPage = (int) $request->query('per_page', 10);
+            $perPage = max(1, min($perPage, 100));
+
+            $departments = $query->paginate($perPage);
+
+            $statsTotal = Department::query();
+            if ($plantId && $plantId !== 'all') {
+                $statsTotal->where('plant_id', $plantId);
+            }
+
+            return response()->json([
+                'status' => 'success',
+                'data' => $departments->items(),
+                'meta' => [
+                    'current_page' => $departments->currentPage(),
+                    'last_page' => $departments->lastPage(),
+                    'per_page' => $departments->perPage(),
+                    'total' => $departments->total(),
+                    'from' => $departments->firstItem(),
+                    'to' => $departments->lastItem(),
+                    'stats' => [
+                        'total' => $statsTotal->count(),
+                    ],
+                ],
+            ]);
+        }
+
         return response()->json([
             'status' => 'success',
-            'data' => Department::with('plant:id,plant_name')
-                ->orderBy('department_name')
-                ->get(),
+            'data' => $query->get(),
         ]);
     }
 

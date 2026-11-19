@@ -10,10 +10,65 @@ use Illuminate\Http\JsonResponse;
 
 class ShiftTemplateController extends Controller
 {
-    public function index(): JsonResponse
+    public function index(Request $request): JsonResponse
     {
-        $shifts = ShiftTemplate::with('assignments')->latest()->get();
-        return response()->json(['status' => 'success', 'data' => $shifts]);
+        $query = ShiftTemplate::with(['plant:id,plant_name', 'assignments'])
+            ->withCount('assignments')
+            ->latest();
+
+        $search = trim((string) $request->query('search', ''));
+        if ($search !== '') {
+            $like = '%' . $search . '%';
+            $query->where('shift_name', 'like', $like);
+        }
+
+        $status = $request->query('status');
+        if ($status === 'active') {
+            $query->where('is_active', true);
+        } elseif ($status === 'inactive') {
+            $query->where('is_active', false);
+        }
+
+        $plantId = $request->query('plant_id');
+        if ($plantId && $plantId !== 'all') {
+            $query->where('plant_id', $plantId);
+        }
+
+        if ($request->has('page') || $request->has('per_page') || $request->boolean('paginate')) {
+            $perPage = (int) $request->query('per_page', 10);
+            $perPage = max(1, min($perPage, 100));
+
+            $shifts = $query->paginate($perPage);
+
+            $statsTotal = ShiftTemplate::query();
+            $statsActive = ShiftTemplate::where('is_active', true);
+            $statsInactive = ShiftTemplate::where('is_active', false);
+            if ($plantId && $plantId !== 'all') {
+                $statsTotal->where('plant_id', $plantId);
+                $statsActive->where('plant_id', $plantId);
+                $statsInactive->where('plant_id', $plantId);
+            }
+
+            return response()->json([
+                'status' => 'success',
+                'data' => $shifts->items(),
+                'meta' => [
+                    'current_page' => $shifts->currentPage(),
+                    'last_page' => $shifts->lastPage(),
+                    'per_page' => $shifts->perPage(),
+                    'total' => $shifts->total(),
+                    'from' => $shifts->firstItem(),
+                    'to' => $shifts->lastItem(),
+                    'stats' => [
+                        'total' => $statsTotal->count(),
+                        'active' => $statsActive->count(),
+                        'inactive' => $statsInactive->count(),
+                    ],
+                ],
+            ]);
+        }
+
+        return response()->json(['status' => 'success', 'data' => $query->get()]);
     }
 
     public function store(Request $request): JsonResponse
