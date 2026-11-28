@@ -26,7 +26,7 @@ Route::middleware('auth:sanctum')->group(function () {
 
     // User Management
     Route::get('/users', [UserController::class, 'index'])
-        ->middleware('permission:users.view');
+        ->middleware('permission:users.view|shifts.view');
 
     Route::get('/roles', [UserController::class, 'roles'])
         ->middleware('permission:users.view');
@@ -62,7 +62,7 @@ Route::middleware('auth:sanctum')->group(function () {
     Route::delete('/shift-groups/{group}', [ShiftGroupController::class, 'destroy'])
         ->middleware('permission:shifts.delete');
     Route::post('/shift-groups/members/bulk', [ShiftGroupController::class, 'bulkAssignMembers'])
-        ->middleware('permission:shifts.assign');
+        ->middleware('permission:shifts.update');
 
     // Group Shift Schedules (Tier 3: Group Roster)
     Route::get('/group-shift-schedules', [GroupShiftScheduleController::class, 'index'])

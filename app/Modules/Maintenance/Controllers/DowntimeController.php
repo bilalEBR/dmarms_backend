@@ -23,6 +23,10 @@ class DowntimeController extends Controller
             'from' => ['nullable', 'date'],
             'to' => ['nullable', 'date'],
             'reported_by_me' => ['nullable', 'boolean'],
+            'search' => ['nullable', 'string', 'max:255'],
+            'paginate' => ['nullable'],
+            'per_page' => ['nullable', 'integer', 'min:1', 'max:100'],
+            'page' => ['nullable', 'integer', 'min:1'],
         ]);
 
         $query = DowntimeRecord::with(['assetItem', 'reportedBy'])
@@ -49,6 +53,43 @@ class DowntimeController extends Controller
 
         if ($request->boolean('reported_by_me')) {
             $query->where('reported_by_user_id', $request->user()->id);
+        }
+
+        if ($request->filled('search')) {
+            $search = trim($request->input('search'));
+            $query->where(function ($inner) use ($search): void {
+                $inner->where('root_cause_notes', 'like', "%{$search}%")
+                    ->orWhere('downtime_category', 'like', "%{$search}%")
+                    ->orWhere('utility_type', 'like', "%{$search}%")
+                    ->orWhereHas('assetItem', function ($q) use ($search) {
+                        $q->where('name', 'like', "%{$search}%")
+                            ->orWhere('serial_number', 'like', "%{$search}%");
+                    })
+                    ->orWhereHas('reportedBy', function ($q) use ($search) {
+                        $q->where('name', 'like', "%{$search}%");
+                    });
+            });
+        }
+
+        if ($request->boolean('paginate')) {
+            $perPage = min(max((int) $request->input('per_page', 10), 1), 100);
+            $paginator = $query->paginate($perPage);
+
+            return response()->json([
+                'status' => 'success',
+                'data' => collect($paginator->items())
+                    ->map(fn (DowntimeRecord $record) => $this->present($record))
+                    ->values()
+                    ->all(),
+                'meta' => [
+                    'current_page' => $paginator->currentPage(),
+                    'last_page' => $paginator->lastPage(),
+                    'per_page' => $paginator->perPage(),
+                    'total' => $paginator->total(),
+                    'from' => $paginator->firstItem(),
+                    'to' => $paginator->lastItem(),
+                ],
+            ]);
         }
 
         return response()->json([

@@ -86,7 +86,7 @@ class RepairLogService
                 'technician_user_id' => $actor->id,
                 'repair_action_summary' => $data['repair_action_summary'],
                 'repair_secret_notes' => $data['repair_secret_notes'],
-                'labor_hours' => $data['labor_hours'],
+                'labor_hours' => $data['labor_hours'] ?? 0,
                 'photo_path' => $photoPaths[0] ?? null,
                 'technical_manager_approved' => false,
                 'operator_verified' => false,

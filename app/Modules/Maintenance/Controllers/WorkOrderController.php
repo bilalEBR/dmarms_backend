@@ -61,6 +61,7 @@ class WorkOrderController extends Controller
             'assigned_to_me' => ['nullable', 'boolean'],
             'reported_by_me' => ['nullable', 'boolean'],
             'active' => ['nullable', 'boolean'],
+            'completed' => ['nullable', 'boolean'],
             'page' => ['nullable', 'integer', 'min:1'],
             'per_page' => ['nullable', 'integer', 'min:1', 'max:100'],
             'paginate' => ['nullable', 'boolean'],
@@ -118,8 +119,14 @@ class WorkOrderController extends Controller
             $query->where('reported_by_user_id', $request->user()->id);
         }
 
-        if ($request->boolean('active')) {
-            $query->whereIn('status', WorkOrder::OPEN_STATUSES);
+        if ($request->has('active')) {
+            if ($request->boolean('active')) {
+                $query->whereIn('status', WorkOrder::OPEN_STATUSES);
+            } else {
+                $query->whereNotIn('status', WorkOrder::OPEN_STATUSES);
+            }
+        } elseif ($request->boolean('completed')) {
+            $query->whereIn('status', [WorkOrder::STATUS_COMPLETED, WorkOrder::STATUS_REJECTED]);
         }
 
         if ($request->has('page') || $request->has('per_page') || $request->boolean('paginate')) {
@@ -129,7 +136,15 @@ class WorkOrderController extends Controller
             $paginated = $query->paginate($perPage);
 
             $statsBase = WorkOrder::query();
+            if ($request->boolean('assigned_to_me')) {
+                $statsBase->where('assigned_tech_id', $request->user()->id);
+            } elseif ($request->boolean('reported_by_me')) {
+                $statsBase->where('reported_by_user_id', $request->user()->id);
+            }
+
             $statsOpen = (clone $statsBase)->whereIn('status', WorkOrder::OPEN_STATUSES)->count();
+            $statsAssigned = (clone $statsBase)->where('status', WorkOrder::STATUS_ASSIGNED)->count();
+            $statsInProgress = (clone $statsBase)->where('status', WorkOrder::STATUS_IN_PROGRESS)->count();
             $statsVerification = (clone $statsBase)->where('status', WorkOrder::STATUS_READY_FOR_VERIFICATION)->count();
             $statsClosure = (clone $statsBase)->where('status', WorkOrder::STATUS_READY_FOR_CLOSURE)->count();
             $statsCompleted = (clone $statsBase)->where('status', WorkOrder::STATUS_COMPLETED)->count();
@@ -151,6 +166,8 @@ class WorkOrderController extends Controller
                     'to' => $paginated->lastItem(),
                     'stats' => [
                         'open' => $statsOpen,
+                        'assigned' => $statsAssigned,
+                        'in_progress' => $statsInProgress,
                         'verification' => $statsVerification,
                         'closure' => $statsClosure,
                         'completed' => $statsCompleted,
@@ -190,7 +207,7 @@ class WorkOrderController extends Controller
             'asset_item_id' => ['required', 'integer', 'exists:asset_items,id'],
             'fault_category_id' => ['nullable', 'integer', 'exists:maint_fault_categories,id'],
             'priority' => ['required', Rule::in(['Critical', 'High', 'Medium', 'Low'])],
-            'issue_description' => ['required', 'string'],
+            'issue_description' => ['nullable', 'string'],
             'photos' => ['nullable', 'array'],
             'photo_captions' => ['nullable', 'array'],
         ]);
@@ -205,7 +222,9 @@ class WorkOrderController extends Controller
             'type' => 'Corrective_Breakdown',
             'priority' => $validated['priority'],
             'source' => WorkOrder::SOURCE_OPERATOR,
-            'issue_description' => $validated['issue_description'],
+            'issue_description' => !empty($validated['issue_description'])
+                ? $validated['issue_description']
+                : 'Machine breakdown reported by operator',
         ], $asset, true);
 
         $this->attachWorkOrderPhotos($request, $workOrder);

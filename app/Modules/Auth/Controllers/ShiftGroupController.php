@@ -14,7 +14,8 @@ class ShiftGroupController extends Controller
 {
     public function index(Request $request): JsonResponse
     {
-        $query = ShiftGroup::withCount('members')
+        $query = ShiftGroup::with('plant:id,plant_name')
+            ->withCount('members')
             ->with(['members' => function ($q) {
                 $q->select('id', 'tenant_id', 'plant_id', 'shift_group_id', 'name', 'email', 'phone_number', 'is_active')
                   ->with('roles:id,name');
@@ -22,24 +23,67 @@ class ShiftGroupController extends Controller
             ->latest();
 
         $plantId = $request->query('plant_id');
-        if ($plantId) {
+        if ($plantId && $plantId !== 'all') {
             $query->where('plant_id', $plantId);
         }
 
-        $search = $request->query('search');
-        if (is_string($search) && $search !== '') {
-            $query->where(function ($builder) use ($search) {
-                $builder->where('name', 'like', "%{$search}%")
-                    ->orWhere('code', 'like', "%{$search}%")
-                    ->orWhere('description', 'like', "%{$search}%");
+        $status = $request->query('status');
+        if ($status === 'active') {
+            $query->where('is_active', true);
+        } elseif ($status === 'inactive') {
+            $query->where('is_active', false);
+        }
+
+        $search = trim((string) $request->query('search', ''));
+        if ($search !== '') {
+            $like = '%' . $search . '%';
+            $query->where(function ($builder) use ($like) {
+                $builder->where('name', 'like', $like)
+                    ->orWhere('code', 'like', $like)
+                    ->orWhere('description', 'like', $like)
+                    ->orWhereHas('members', function ($mq) use ($like) {
+                        $mq->where('name', 'like', $like);
+                    });
             });
         }
 
-        $groups = $query->get();
+        if ($request->has('page') || $request->has('per_page') || $request->boolean('paginate')) {
+            $perPage = (int) $request->query('per_page', 10);
+            $perPage = max(1, min($perPage, 100));
+
+            $groups = $query->paginate($perPage);
+
+            $statsTotal = ShiftGroup::query();
+            $statsActive = ShiftGroup::where('is_active', true);
+            $statsInactive = ShiftGroup::where('is_active', false);
+            if ($plantId && $plantId !== 'all') {
+                $statsTotal->where('plant_id', $plantId);
+                $statsActive->where('plant_id', $plantId);
+                $statsInactive->where('plant_id', $plantId);
+            }
+
+            return response()->json([
+                'status' => 'success',
+                'data' => $groups->items(),
+                'meta' => [
+                    'current_page' => $groups->currentPage(),
+                    'last_page' => $groups->lastPage(),
+                    'per_page' => $groups->perPage(),
+                    'total' => $groups->total(),
+                    'from' => $groups->firstItem(),
+                    'to' => $groups->lastItem(),
+                    'stats' => [
+                        'total' => $statsTotal->count(),
+                        'active' => $statsActive->count(),
+                        'inactive' => $statsInactive->count(),
+                    ],
+                ],
+            ]);
+        }
 
         return response()->json([
             'status' => 'success',
-            'data' => $groups,
+            'data' => $query->get(),
         ]);
     }
 

@@ -254,6 +254,11 @@ return [
             'work_orders.view',
             'repair_logs.verify',
         ],
+
+        'Shift Leader' => [
+            'shifts.view',
+            'shifts.assign',
+        ],
     ],
 
     /*
@@ -272,6 +277,7 @@ return [
         'Store Officer' => 'plant',
         'Technician' => 'plant',
         'Production Operator' => 'plant',
+        'Shift Leader' => 'plant',
     ],
 
     /*
@@ -287,12 +293,14 @@ return [
         'tenant' => [
             'Plant Manager',
             'Technical Manager',
+            'Shift Leader',
             'Store Officer',
             'Technician',
             'Production Operator',
         ],
         'plant' => [
             'Technical Manager',
+            'Shift Leader',
             'Store Officer',
             'Production Operator',
             'Technician',

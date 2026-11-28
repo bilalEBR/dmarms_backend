@@ -13,12 +13,13 @@ class AuthDatabaseSeeder extends Seeder
 {
     public function run(): void
     {
-        // 1. Create the 7 SRS Industrial Roles
+        // 1. Create the SRS Industrial Roles
         $roles = [
             'Super Admin',
             'Company Manager',
             'Plant Manager',
             'Technical Manager',
+            'Shift Leader',
             'Store Officer',
             'Technician',
             'Production Operator',
