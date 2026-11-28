@@ -114,7 +114,7 @@ class RepairLogController extends Controller
             'work_order_id' => ['required', 'integer', 'exists:maint_work_orders,id'],
             'repair_action_summary' => ['required', 'string', 'max:255'],
             'repair_secret_notes' => ['required', 'string'],
-            'labor_hours' => ['required', 'numeric', 'min:0.1', 'max:999.99'],
+            'labor_hours' => ['nullable', 'numeric', 'min:0', 'max:999.99'],
             'photos' => ['nullable', 'array'],
             'photo_captions' => ['nullable', 'array'],
             'steps' => ['nullable', 'array'],
