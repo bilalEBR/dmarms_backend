@@ -257,9 +257,6 @@ return [
 
         'Shift Leader' => [
             'shifts.view',
-            'shifts.create',
-            'shifts.update',
-            'shifts.delete',
             'shifts.assign',
         ],
     ],
