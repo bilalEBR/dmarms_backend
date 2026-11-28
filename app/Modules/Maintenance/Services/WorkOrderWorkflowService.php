@@ -4,6 +4,7 @@ namespace App\Modules\Maintenance\Services;
 
 use App\Modules\Asset\Models\AssetItem;
 use App\Modules\Auth\Models\User;
+use App\Modules\Maintenance\Events\WorkOrderUpdatedBroadcast;
 use App\Modules\Maintenance\Models\DowntimeRecord;
 use App\Modules\Maintenance\Models\RepairLog;
 use App\Modules\Maintenance\Models\WorkOrder;
@@ -50,7 +51,15 @@ class WorkOrderWorkflowService
                 ]);
             }
 
-            return $workOrder->fresh();
+            $fresh = $workOrder->fresh();
+            $actor = auth()->user();
+            WorkOrderUpdatedBroadcast::dispatchSafely(
+                $fresh,
+                'created',
+                $actor instanceof User ? $actor : null
+            );
+
+            return $fresh;
         });
     }
 
@@ -94,7 +103,10 @@ class WorkOrderWorkflowService
             'status' => WorkOrder::STATUS_PENDING,
         ]);
 
-        return $workOrder->fresh(['assignedTech']);
+        $fresh = $workOrder->fresh(['assignedTech']);
+        WorkOrderUpdatedBroadcast::dispatchSafely($fresh, 'assigned', $actor);
+
+        return $fresh;
     }
 
     public function accept(WorkOrder $workOrder, User $actor): WorkOrder
@@ -110,7 +122,10 @@ class WorkOrderWorkflowService
             'accepted_at' => Carbon::now(),
         ]);
 
-        return $workOrder->fresh();
+        $fresh = $workOrder->fresh();
+        WorkOrderUpdatedBroadcast::dispatchSafely($fresh, 'accepted', $actor);
+
+        return $fresh;
     }
 
     public function start(WorkOrder $workOrder, User $actor): WorkOrder
@@ -133,7 +148,10 @@ class WorkOrderWorkflowService
             AssetItem::whereKey($workOrder->asset_item_id)->update(['status' => 'In-Maintenance']);
         }
 
-        return $workOrder->fresh();
+        $fresh = $workOrder->fresh();
+        WorkOrderUpdatedBroadcast::dispatchSafely($fresh, 'started', $actor);
+
+        return $fresh;
     }
 
     public function handover(WorkOrder $workOrder, User $actor, ?string $notes): WorkOrder
@@ -185,7 +203,10 @@ class WorkOrderWorkflowService
             $this->softCloseIfReady($workOrder);
         }
 
-        return $workOrder->fresh();
+        $fresh = $workOrder->fresh();
+        WorkOrderUpdatedBroadcast::dispatchSafely($fresh, 'production_approved', $actor);
+
+        return $fresh;
     }
 
     public function productionReject(WorkOrder $workOrder, User $actor, string $reason): WorkOrder
@@ -210,7 +231,10 @@ class WorkOrderWorkflowService
             $this->resumeDowntime($workOrder, Carbon::now());
         }
 
-        return $workOrder->fresh();
+        $fresh = $workOrder->fresh();
+        WorkOrderUpdatedBroadcast::dispatchSafely($fresh, 'production_rejected', $actor);
+
+        return $fresh;
     }
 
     public function softCloseIfReady(WorkOrder $workOrder): void
@@ -313,7 +337,15 @@ class WorkOrderWorkflowService
 
             $workOrder->update($attributes);
 
-            return $workOrder->fresh();
+            $fresh = $workOrder->fresh();
+            $actor = auth()->user();
+            WorkOrderUpdatedBroadcast::dispatchSafely(
+                $fresh,
+                'reopened',
+                $actor instanceof User ? $actor : null
+            );
+
+            return $fresh;
         });
     }
 
