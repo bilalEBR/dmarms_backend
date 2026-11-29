@@ -6,11 +6,23 @@ use App\Modules\Auth\Models\User;
 use Illuminate\Database\Eloquent\Model;
 use Illuminate\Database\Eloquent\Relations\BelongsTo;
 use Illuminate\Database\Eloquent\Relations\HasMany;
+use Illuminate\Support\Facades\Storage;
 
 class Tenant extends Model
 {
     protected $table = 'org_tenants';
-    protected $fillable = ['city_id', 'company_name', 'industry_type', 'is_active'];
+    protected $fillable = ['city_id', 'company_name', 'industry_type', 'logo_path', 'is_active'];
+
+    protected $appends = ['logo_url'];
+
+    public function getLogoUrlAttribute(): ?string
+    {
+        if (! $this->logo_path) {
+            return null;
+        }
+
+        return Storage::disk(config('uploads.disk', 'public'))->url($this->logo_path);
+    }
 
     public function city(): BelongsTo
     {

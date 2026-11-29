@@ -3,6 +3,7 @@
 namespace App\Modules\Organization\Controllers;
 
 use App\Foundation\Tenancy\DataScope;
+use App\Foundation\Uploads\ImageStorage;
 use App\Http\Controllers\Controller;
 use App\Modules\Auth\Models\User;
 use App\Modules\Organization\Models\Tenant;
@@ -205,6 +206,69 @@ class TenantController extends Controller
         $manager->save();
 
         return response()->json(['status' => 'success', 'data' => $manager]);
+    }
+
+    public function updateLogo(Request $request, int $id, ImageStorage $storage): JsonResponse
+    {
+        $tenant = Tenant::findOrFail($id);
+        $this->authorizeLogoManagement($request, $tenant);
+
+        $request->validate([
+            'logo' => ['required', 'image', 'mimes:jpeg,png,jpg,webp', 'max:3072'],
+        ]);
+
+        $tenant->logo_path = $storage->replace(
+            $tenant->logo_path,
+            $request->file('logo'),
+            'logo'
+        );
+        $tenant->save();
+        $tenant->load('city')->loadCount(['plants', 'departments', 'managers']);
+
+        return response()->json([
+            'status' => 'success',
+            'message' => 'Organization logo updated successfully.',
+            'data' => $tenant,
+        ]);
+    }
+
+    public function deleteLogo(Request $request, int $id, ImageStorage $storage): JsonResponse
+    {
+        $tenant = Tenant::findOrFail($id);
+        $this->authorizeLogoManagement($request, $tenant);
+
+        if ($tenant->logo_path) {
+            $storage->delete($tenant->logo_path);
+            $tenant->logo_path = null;
+            $tenant->save();
+        }
+
+        $tenant->load('city')->loadCount(['plants', 'departments', 'managers']);
+
+        return response()->json([
+            'status' => 'success',
+            'message' => 'Organization logo removed successfully.',
+            'data' => $tenant,
+        ]);
+    }
+
+    private function authorizeLogoManagement(Request $request, Tenant $tenant): void
+    {
+        $user = $request->user();
+
+        if (! $user) {
+            abort(401, 'Unauthenticated.');
+        }
+
+        if ($user->hasRole('Super Admin') || $user->can('companies.update')) {
+            return;
+        }
+
+        if ($user->hasRole('Company Manager') && (int) $user->tenant_id === (int) $tenant->id) {
+            return;
+        }
+
+        abort(403, 'You are not authorized to manage this organization logo.');
     }
 
     private function resolveManager(int $tenantId, int $managerId): User

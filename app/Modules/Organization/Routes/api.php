@@ -93,4 +93,8 @@ Route::middleware('auth:sanctum')->group(function () {
             ->whereNumber('id')
             ->whereNumber('managerId');
     });
+
+    // Company logo management — Super Admin (any company) or Company Manager (own company)
+    Route::post('/tenants/{id}/logo', [TenantController::class, 'updateLogo'])->whereNumber('id');
+    Route::delete('/tenants/{id}/logo', [TenantController::class, 'deleteLogo'])->whereNumber('id');
 });

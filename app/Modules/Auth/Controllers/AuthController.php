@@ -61,7 +61,11 @@ class AuthController extends Controller
                     'role' => $user->roles->first()?->name ?? 'User',
                     'permissions' => $user->getAllPermissions()->pluck('name'),
                     'scope' => config('access.scopes.' . $user->roles->first()?->name, config('access.default_scope', 'plant')),
-                    'tenant' => $user->tenant ? ['id' => $user->tenant->id, 'name' => $user->tenant->company_name] : null,
+                    'tenant' => $user->tenant ? [
+                        'id' => $user->tenant->id,
+                        'name' => $user->tenant->company_name,
+                        'logo_url' => $user->tenant->logo_url,
+                    ] : null,
                     'plant' => $user->plant ? ['id' => $user->plant->id, 'name' => $user->plant->plant_name] : null,
                 ]
             ]
