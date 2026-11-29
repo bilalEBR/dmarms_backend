@@ -6,6 +6,7 @@ use App\Modules\Auth\Models\User;
 use Illuminate\Database\Eloquent\Model;
 use Illuminate\Database\Eloquent\Relations\BelongsTo;
 use Illuminate\Database\Eloquent\Relations\HasMany;
+use Illuminate\Database\Eloquent\Relations\HasOne;
 use Illuminate\Support\Facades\Storage;
 
 class Tenant extends Model
@@ -43,5 +44,10 @@ class Tenant extends Model
     {
         return $this->hasMany(User::class, 'tenant_id')
             ->whereHas('roles', fn ($query) => $query->where('name', 'Company Manager'));
+    }
+
+    public function subscription(): HasOne
+    {
+        return $this->hasOne(TenantSubscription::class, 'tenant_id');
     }
 }

@@ -9,12 +9,17 @@ use App\Modules\Inventory\Models\SparePart;
 use App\Modules\Inventory\Models\SparePartCategory;
 use App\Modules\Inventory\Models\StockTransaction;
 use App\Modules\Organization\Models\Plant;
+use App\Modules\Organization\Services\SubscriptionQuotaService;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
 use Illuminate\Validation\Rule;
 
 class SparePartController extends Controller
 {
+    public function __construct(
+        private readonly SubscriptionQuotaService $quotaService
+    ) {
+    }
     public function index(Request $request): JsonResponse
     {
         $base = SparePart::query();
@@ -168,6 +173,8 @@ class SparePartController extends Controller
 
         $plant = Plant::findOrFail($plantScoped ? $scope->plantId : $validated['plant_id']);
         $tenantId = (int) ($scope->tenantId ?? $plant->tenant_id);
+
+        $this->quotaService->assertCanCreateSparePart($tenantId, $plant->id);
 
         $request->validate([
             'spare_part_category_id' => [

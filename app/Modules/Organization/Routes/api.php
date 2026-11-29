@@ -5,6 +5,8 @@ use App\Modules\Organization\Controllers\CityController;
 use App\Modules\Organization\Controllers\TenantController;
 use App\Modules\Organization\Controllers\PlantController;
 use App\Modules\Organization\Controllers\DepartmentController;
+use App\Modules\Organization\Controllers\SubscriptionPlanController;
+use App\Modules\Organization\Controllers\TenantSubscriptionController;
 
 // Public Endpoints (Needed for Login Dropdowns & Tenant Onboarding)
 Route::get('/cities', [CityController::class, 'index']);
@@ -97,4 +99,18 @@ Route::middleware('auth:sanctum')->group(function () {
     // Company logo management — Super Admin (any company) or Company Manager (own company)
     Route::post('/tenants/{id}/logo', [TenantController::class, 'updateLogo'])->whereNumber('id');
     Route::delete('/tenants/{id}/logo', [TenantController::class, 'deleteLogo'])->whereNumber('id');
+
+    // Company subscriptions & quota management
+    Route::get('/subscription/my-usage', [TenantSubscriptionController::class, 'myUsage']);
+
+    Route::middleware('role:Super Admin')->group(function () {
+        Route::get('/subscription-plans', [SubscriptionPlanController::class, 'index']);
+        Route::post('/subscription-plans', [SubscriptionPlanController::class, 'store']);
+        Route::put('/subscription-plans/{id}', [SubscriptionPlanController::class, 'update'])->whereNumber('id');
+        Route::delete('/subscription-plans/{id}', [SubscriptionPlanController::class, 'destroy'])->whereNumber('id');
+
+        Route::get('/subscriptions', [TenantSubscriptionController::class, 'index']);
+        Route::put('/tenants/{id}/subscription', [TenantSubscriptionController::class, 'upsert'])->whereNumber('id');
+        Route::delete('/tenants/{id}/subscription', [TenantSubscriptionController::class, 'destroy'])->whereNumber('id');
+    });
 });

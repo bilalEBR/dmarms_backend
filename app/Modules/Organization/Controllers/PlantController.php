@@ -6,12 +6,17 @@ use App\Foundation\Tenancy\DataScope;
 use App\Http\Controllers\Controller;
 use App\Modules\Auth\Models\User;
 use App\Modules\Organization\Models\Plant;
+use App\Modules\Organization\Services\SubscriptionQuotaService;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
 use Illuminate\Validation\Rule;
 
 class PlantController extends Controller
 {
+    public function __construct(
+        private readonly SubscriptionQuotaService $quotaService
+    ) {
+    }
     /**
      * Lightweight active plant directory (used by dashboards & dropdowns).
      */
@@ -125,6 +130,8 @@ class PlantController extends Controller
 
         $tenantId = $tenantScoped ? (int) $scope->tenantId : (int) $validated['tenant_id'];
 
+        $this->quotaService->assertCanCreatePlant($tenantId);
+
         $plant = Plant::create([
             'tenant_id' => $tenantId,
             'plant_name' => $validated['plant_name'],
@@ -232,6 +239,9 @@ class PlantController extends Controller
 
     private function createPlantManager(int $tenantId, int $plantId, array $data): User
     {
+        $this->quotaService->assertCanCreateStaff($tenantId, $plantId);
+        $this->quotaService->assertCanAssignRole($tenantId, $plantId, 'Plant Manager');
+
         $manager = User::create([
             'tenant_id' => $tenantId,
             'plant_id' => $plantId,
