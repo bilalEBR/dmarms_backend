@@ -3,6 +3,7 @@
 namespace App\Modules\Analytics\Controllers;
 
 use App\Http\Controllers\Controller;
+use App\Modules\Analytics\Services\MttrAnalyticsService;
 use App\Modules\Asset\Models\AssetItem;
 use App\Modules\Maintenance\Models\DowntimeRecord;
 use App\Modules\Maintenance\Models\WorkOrderSparePart;
@@ -13,34 +14,37 @@ use Carbon\Carbon;
 
 class AnalyticsController extends Controller
 {
+    public function __construct(
+        private readonly MttrAnalyticsService $mttrService,
+    ) {}
+
     /**
      * 📊 MTTR (Mean Time To Repair) Calculation (SRS FR-58)
-     * Formula: Total Unplanned Breakdown Downtime Minutes / Total Number of Machine Failures
+     * Formula: Total Repair / Breakdown Downtime / Total Number of Completed Repairs
      */
-    public function mttr(?int $assetId = null): JsonResponse
+    public function mttr(Request $request, ?int $assetId = null): JsonResponse
     {
-        $query = DowntimeRecord::where('is_unplanned_failure', true);
+        $validated = $request->validate([
+            'days' => ['nullable', 'integer', 'min:1', 'max:365'],
+            'plant_id' => ['nullable', 'integer'],
+            'granularity' => ['nullable', 'in:daily,weekly,monthly'],
+            'date_from' => ['nullable', 'date', 'required_with:date_to'],
+            'date_to' => ['nullable', 'date', 'required_with:date_from', 'after_or_equal:date_from'],
+        ]);
 
-        if ($assetId) {
-            $query->where('asset_item_id', $assetId);
-        }
-
-        $totalFailures = $query->count();
-        $totalDowntimeMinutes = $query->sum('total_downtime_minutes');
-
-        $mttrMinutes = $totalFailures > 0 ? round($totalDowntimeMinutes / $totalFailures, 2) : 0;
-        $mttrHours = round($mttrMinutes / 60, 2);
+        $data = $this->mttrService->summary(
+            actor: $request->user(),
+            assetId: $assetId,
+            plantId: isset($validated['plant_id']) ? (int) $validated['plant_id'] : null,
+            days: (int) ($validated['days'] ?? 30),
+            granularity: $validated['granularity'] ?? null,
+            dateFrom: $validated['date_from'] ?? null,
+            dateTo: $validated['date_to'] ?? null,
+        );
 
         return response()->json([
             'status' => 'success',
-            'data' => [
-                'asset_id' => $assetId,
-                'total_unplanned_failures' => $totalFailures,
-                'total_downtime_minutes' => $totalDowntimeMinutes,
-                'mttr_minutes' => $mttrMinutes,
-                'mttr_hours' => $mttrHours,
-                'interpretation' => "On average, it takes {$mttrHours} hours to repair an unplanned machine breakdown."
-            ]
+            'data' => $data,
         ]);
     }
 
