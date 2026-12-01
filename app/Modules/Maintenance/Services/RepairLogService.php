@@ -5,6 +5,7 @@ namespace App\Modules\Maintenance\Services;
 use App\Modules\Auth\Models\User;
 use App\Modules\Inventory\Models\SparePart;
 use App\Modules\Inventory\Models\StockTransaction;
+use App\Modules\Maintenance\Events\WorkOrderUpdatedBroadcast;
 use App\Modules\Maintenance\Models\RepairLog;
 use App\Modules\Maintenance\Models\RepairLogFeedback;
 use App\Modules\Maintenance\Models\RepairLogPhoto;
@@ -139,6 +140,8 @@ class RepairLogService
                 true
             );
 
+            WorkOrderUpdatedBroadcast::dispatchSafely($workOrder->fresh(), 'repair_submitted', $actor);
+
             return $log->fresh([
                 'technician',
                 'photos',
@@ -180,6 +183,8 @@ class RepairLogService
 
         $this->feedback($log, $actor, 'Technical Review Gate approved.', null, true);
 
+        WorkOrderUpdatedBroadcast::dispatchSafely($workOrder->fresh(), 'technical_approved', $actor);
+
         return $log->fresh(['technicalReviewedBy', 'feedback.author']);
     }
 
@@ -216,6 +221,8 @@ class RepairLogService
 
         $this->feedback($log, $actor, 'Revision requested: ' . $reason, null, true);
 
+        WorkOrderUpdatedBroadcast::dispatchSafely($workOrder->fresh(), 'revision_requested', $actor);
+
         return $log->fresh(['technicalReviewedBy', 'feedback.author']);
     }
 
@@ -243,6 +250,8 @@ class RepairLogService
         }
 
         $this->feedback($log, $actor, 'Repair log rejected: ' . $reason, null, true);
+
+        WorkOrderUpdatedBroadcast::dispatchSafely($workOrder->fresh(), 'rejected', $actor);
 
         return $log->fresh(['technicalReviewedBy', 'feedback.author']);
     }
