@@ -20,6 +20,7 @@ class WorkOrderUpdatedBroadcast implements ShouldBroadcastNow
     public string $workOrderNumber;
     public string $status;
     public string $action;
+    public int $tenantId;
     public int $plantId;
     public ?int $assignedTechId;
     public ?int $reportedBy;
@@ -35,6 +36,7 @@ class WorkOrderUpdatedBroadcast implements ShouldBroadcastNow
         $this->workOrderNumber = (string) $workOrder->work_order_number;
         $this->status = (string) $workOrder->status;
         $this->action = $action;
+        $this->tenantId = (int) $workOrder->tenant_id;
         $this->plantId = (int) $workOrder->plant_id;
         $this->assignedTechId = $workOrder->assigned_tech_id ? (int) $workOrder->assigned_tech_id : null;
         $this->reportedBy = $workOrder->reported_by ? (int) $workOrder->reported_by : null;
@@ -88,6 +90,7 @@ class WorkOrderUpdatedBroadcast implements ShouldBroadcastNow
             'work_order_number' => $this->workOrderNumber,
             'status' => $this->status,
             'action' => $this->action,
+            'tenant_id' => $this->tenantId,
             'plant_id' => $this->plantId,
             'assigned_tech_id' => $this->assignedTechId,
             'reported_by' => $this->reportedBy,

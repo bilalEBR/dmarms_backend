@@ -7,6 +7,7 @@ use App\Http\Controllers\Controller;
 use App\Modules\Auth\Models\User;
 use App\Modules\Organization\Models\Department;
 use App\Modules\Organization\Models\Plant;
+use App\Modules\Organization\Services\SubscriptionQuotaService;
 use Illuminate\Http\Request;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Support\Facades\Hash;
@@ -15,6 +16,10 @@ use Spatie\Permission\Models\Role;
 
 class UserController extends Controller
 {
+    public function __construct(
+        private readonly SubscriptionQuotaService $quotaService
+    ) {
+    }
     public function index(Request $request): JsonResponse
     {
         $query = User::with(['tenant', 'plant', 'roles', 'defaultShiftTemplate', 'shiftGroup'])
@@ -268,6 +273,13 @@ class UserController extends Controller
         $this->assertRelationInScope($validated);
         $this->assertPlantForRole($validated);
 
+        $quotaTenantId = (int) ($validated['tenant_id'] ?? $scope->tenantId);
+        $quotaPlantId = isset($validated['plant_id']) ? (int) $validated['plant_id'] : null;
+        if ($quotaTenantId > 0) {
+            $this->quotaService->assertCanCreateStaff($quotaTenantId, $quotaPlantId);
+            $this->quotaService->assertCanAssignRole($quotaTenantId, $quotaPlantId, $validated['role']);
+        }
+
         $role = $validated['role'];
         unset($validated['role']);
 
@@ -359,6 +371,19 @@ class UserController extends Controller
         }
 
         $this->assertPlantForRole($validated);
+
+        $newPlantId = isset($validated['plant_id']) ? (int) $validated['plant_id'] : null;
+        if ($user->tenant_id) {
+            if ($newPlantId !== null && $newPlantId !== (int) $user->plant_id) {
+                $this->quotaService->assertCanCreateStaff((int) $user->tenant_id, $newPlantId);
+            }
+            $this->quotaService->assertCanAssignRole(
+                (int) $user->tenant_id,
+                $newPlantId,
+                $validated['role'],
+                $user->id
+            );
+        }
 
         $role = $validated['role'];
         unset($validated['role']);

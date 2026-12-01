@@ -13,6 +13,7 @@ use App\Modules\Maintenance\Models\PreventiveSchedule;
 use App\Modules\Maintenance\Models\WorkOrder;
 use App\Modules\Organization\Models\Department;
 use App\Modules\Organization\Models\Plant;
+use App\Modules\Organization\Services\SubscriptionQuotaService;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
 use Illuminate\Support\Str;
@@ -20,8 +21,10 @@ use Illuminate\Validation\Rule;
 
 class AssetController extends Controller
 {
-    public function __construct(private readonly ImageStorage $images)
-    {
+    public function __construct(
+        private readonly ImageStorage $images,
+        private readonly SubscriptionQuotaService $quotaService
+    ) {
     }
 
     /**
@@ -309,6 +312,8 @@ class AssetController extends Controller
 
         $plant = Plant::findOrFail($plantScoped ? $scope->plantId : $validated['plant_id']);
         $tenantId = $scope->tenantId ?? $plant->tenant_id;
+
+        $this->quotaService->assertCanCreateAsset((int) $tenantId, $plant->id);
 
         $category = AssetCategory::whereKey($validated['asset_category_id'])->first();
 

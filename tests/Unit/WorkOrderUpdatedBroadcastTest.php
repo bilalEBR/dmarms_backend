@@ -19,6 +19,7 @@ class WorkOrderUpdatedBroadcastTest extends TestCase
         $workOrder = new WorkOrder([
             'work_order_number' => 'WO-202611-009',
             'status' => WorkOrder::STATUS_PENDING,
+            'tenant_id' => 2,
             'plant_id' => 3,
             'assigned_tech_id' => 17,
         ]);
@@ -47,6 +48,7 @@ class WorkOrderUpdatedBroadcastTest extends TestCase
             'work_order_number' => 'WO-202611-009',
             'status' => WorkOrder::STATUS_PENDING,
             'action' => 'created',
+            'tenant_id' => 2,
             'plant_id' => 3,
             'assigned_tech_id' => 17,
             'reported_by' => 9,

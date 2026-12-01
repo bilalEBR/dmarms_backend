@@ -4,6 +4,7 @@ namespace App\Modules\Maintenance\Controllers;
 
 use App\Http\Controllers\Controller;
 use App\Modules\Asset\Models\AssetItem;
+use App\Modules\Maintenance\Events\PreventiveScheduleUpdatedBroadcast;
 use App\Modules\Maintenance\Models\PreventiveSchedule;
 use App\Modules\Maintenance\Models\WorkOrder;
 use App\Modules\Maintenance\Services\WorkOrderWorkflowService;
@@ -148,6 +149,8 @@ class PreventiveScheduleController extends Controller
 
         $schedule->load(['assetItem.department', 'assetItem.plant', 'assignedTech']);
 
+        PreventiveScheduleUpdatedBroadcast::dispatchSafely($schedule, 'created', $request->user());
+
         return response()->json([
             'status' => 'success',
             'message' => 'Preventive maintenance schedule created.',
@@ -171,6 +174,8 @@ class PreventiveScheduleController extends Controller
         $schedule->update($validated);
         $schedule->load(['assetItem.department', 'assetItem.plant', 'assignedTech']);
 
+        PreventiveScheduleUpdatedBroadcast::dispatchSafely($schedule, 'updated', $request->user());
+
         return response()->json([
             'status' => 'success',
             'message' => 'Preventive maintenance schedule updated.',
@@ -178,12 +183,14 @@ class PreventiveScheduleController extends Controller
         ]);
     }
 
-    public function toggleActive(int $id): JsonResponse
+    public function toggleActive(Request $request, int $id): JsonResponse
     {
         $schedule = PreventiveSchedule::findOrFail($id);
         $schedule->is_active = !$schedule->is_active;
         $schedule->save();
         $schedule->load(['assetItem.department', 'assetItem.plant', 'assignedTech']);
+
+        PreventiveScheduleUpdatedBroadcast::dispatchSafely($schedule, 'toggled', $request->user());
 
         return response()->json([
             'status' => 'success',
@@ -192,10 +199,13 @@ class PreventiveScheduleController extends Controller
         ]);
     }
 
-    public function destroy(int $id): JsonResponse
+    public function destroy(Request $request, int $id): JsonResponse
     {
         $schedule = PreventiveSchedule::findOrFail($id);
+        $snapshot = clone $schedule;
         $schedule->delete();
+
+        PreventiveScheduleUpdatedBroadcast::dispatchSafely($snapshot, 'deleted', $request->user());
 
         return response()->json([
             'status' => 'success',

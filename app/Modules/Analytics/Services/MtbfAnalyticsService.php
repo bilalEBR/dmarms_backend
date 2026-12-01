@@ -1,0 +1,446 @@
+<?php
+
+namespace App\Modules\Analytics\Services;
+
+use App\Modules\Asset\Models\AssetItem;
+use App\Modules\Auth\Models\User;
+use App\Modules\Maintenance\Models\WorkOrder;
+use Carbon\Carbon;
+use Carbon\CarbonInterface;
+use Illuminate\Database\Eloquent\Builder;
+use Illuminate\Support\Collection;
+
+class MtbfAnalyticsService
+{
+    /**
+     * Build MTBF summary, asset/category/plant breakdowns, and trend data.
+     * Formula: (Total Operating Hours - Unplanned Downtime Hours) / Number of Breakdowns
+     *
+     * @return array<string, mixed>
+     */
+    public function summary(
+        ?User $actor = null,
+        ?int $assetId = null,
+        ?int $plantId = null,
+        int $days = 30,
+        ?string $granularity = null,
+        ?string $dateFrom = null,
+        ?string $dateTo = null,
+        ?string $search = null,
+        string $ratingFilter = 'all',
+        int $page = 1,
+        int $perPage = 10,
+    ): array {
+        if ($dateFrom && $dateTo) {
+            $currentStart = Carbon::parse($dateFrom)->startOfDay();
+            $now = Carbon::parse($dateTo)->endOfDay();
+            $effectiveDays = max(1, (int) $currentStart->diffInDays($now) + 1);
+            $previousStart = $currentStart->copy()->subDays($effectiveDays);
+        } else {
+            $now = Carbon::now();
+            $effectiveDays = $days;
+            $currentStart = $now->copy()->subDays($days);
+            $previousStart = $now->copy()->subDays($days * 2);
+        }
+
+        $effectivePlantId = ($actor && $actor->plant_id) ? (int) $actor->plant_id : $plantId;
+        $isCompanyScope = $effectivePlantId === null;
+
+        $assets = AssetItem::query()
+            ->when($assetId, fn (Builder $q) => $q->where('id', $assetId))
+            ->when($effectivePlantId, fn (Builder $q) => $q->where('plant_id', $effectivePlantId))
+            ->with(['category:id,name', 'plant:id,plant_name,code'])
+            ->get(['id', 'plant_id', 'asset_category_id', 'name', 'serial_number']);
+
+        $currentBreakdowns = $this->breakdownsQuery($assetId, $effectivePlantId, $currentStart, $now)
+            ->with(['downtimeRecord:id,work_order_id,total_downtime_minutes,started_at,ended_at'])
+            ->get();
+
+        $previousBreakdowns = $this->breakdownsQuery($assetId, $effectivePlantId, $previousStart, $currentStart)
+            ->with(['downtimeRecord:id,work_order_id,total_downtime_minutes,started_at,ended_at'])
+            ->get();
+
+        $currentStats = $this->computeMtbf($assets->count(), $effectiveDays, $currentBreakdowns, $now);
+        $previousStats = $this->computeMtbf($assets->count(), $effectiveDays, $previousBreakdowns, $currentStart);
+
+        $changePercent = null;
+        if ($currentStats['failure_count'] > 0 && $previousStats['failure_count'] > 0 && $previousStats['mtbf_hours'] > 0) {
+            $changePercent = round(
+                (($currentStats['mtbf_hours'] - $previousStats['mtbf_hours']) / $previousStats['mtbf_hours']) * 100,
+                1
+            );
+        }
+
+        $resolvedGranularity = $granularity ?? ($effectiveDays <= 14 ? 'daily' : ($effectiveDays <= 90 ? 'weekly' : 'monthly'));
+        $assetTable = $this->buildAssetTable(
+            $assets,
+            $currentBreakdowns,
+            $effectiveDays,
+            $now,
+            $search,
+            $ratingFilter,
+            $page,
+            $perPage,
+        );
+
+        return [
+            'asset_id' => $assetId,
+            'asset_name' => $assetId ? $assets->first()?->name : null,
+            'plant_id' => $effectivePlantId,
+            'days' => $effectiveDays,
+            'date_from' => $currentStart->toDateString(),
+            'date_to' => $now->toDateString(),
+            'granularity' => $resolvedGranularity,
+            'asset_count' => $assets->count(),
+            'total_unplanned_failures' => $currentStats['failure_count'],
+            'failure_count' => $currentStats['failure_count'],
+            'operating_hours' => $currentStats['operating_hours'],
+            'downtime_hours' => $currentStats['downtime_hours'],
+            'mtbf_hours' => $currentStats['mtbf_hours'],
+            'previous_mtbf_hours' => $previousStats['failure_count'] > 0 ? $previousStats['mtbf_hours'] : null,
+            'change_percent' => $changePercent,
+            'reliability_rating' => $this->ratingFor($currentStats['mtbf_hours']),
+            'has_failures' => $currentStats['failure_count'] > 0,
+            'least_reliable_assets' => $this->leastReliableAssets($assets, $currentBreakdowns, $effectiveDays, $now),
+            'by_category' => $this->groupByCategory($assets, $currentBreakdowns, $effectiveDays, $now),
+            'by_plant' => $isCompanyScope ? $this->groupByPlant($assets, $currentBreakdowns, $effectiveDays, $now) : [],
+            'trend' => $this->buildTrend($assets->count(), $currentBreakdowns, $currentStart, $now, $resolvedGranularity),
+            'table_rows' => $assetTable['rows'],
+            'table_meta' => $assetTable['meta'],
+        ];
+    }
+
+    /**
+     * @param  Collection<int, AssetItem>  $assets
+     * @param  Collection<int, WorkOrder>  $breakdowns
+     * @return array{rows: list<array<string, mixed>>, meta: array<string, int|null>}
+     */
+    private function buildAssetTable(
+        Collection $assets,
+        Collection $breakdowns,
+        int $days,
+        CarbonInterface $asOf,
+        ?string $search,
+        string $ratingFilter,
+        int $page,
+        int $perPage,
+    ): array {
+        $byAsset = $breakdowns->groupBy('asset_item_id');
+
+        $allRows = $assets
+            ->map(function (AssetItem $asset) use ($byAsset, $days, $asOf): array {
+                $assetBreakdowns = $byAsset->get($asset->id, collect());
+                $stats = $this->computeMtbf(1, $days, $assetBreakdowns, $asOf);
+
+                return [
+                    'asset_id' => $asset->id,
+                    'name' => $asset->name,
+                    'serial_number' => $asset->serial_number,
+                    'reliability_rating' => $this->ratingFor($stats['mtbf_hours']),
+                    ...$stats,
+                ];
+            })
+            ->sortBy('mtbf_hours')
+            ->values();
+
+        $unfilteredTotal = $allRows->count();
+        $needle = trim((string) $search);
+
+        $filtered = $allRows
+            ->when($needle !== '', fn (Collection $rows) => $rows->filter(
+                fn (array $row) => str_contains(mb_strtolower($row['name']), mb_strtolower($needle))
+                    || ($row['serial_number'] && str_contains(mb_strtolower($row['serial_number']), mb_strtolower($needle)))
+            ))
+            ->when($ratingFilter !== '' && $ratingFilter !== 'all', fn (Collection $rows) => $rows->where('reliability_rating', $ratingFilter))
+            ->values();
+
+        $total = $filtered->count();
+        $safePerPage = max(1, min(100, $perPage));
+        $lastPage = max(1, (int) ceil($total / $safePerPage));
+        $safePage = max(1, min($page, $lastPage));
+        $offset = ($safePage - 1) * $safePerPage;
+
+        return [
+            'rows' => $filtered->slice($offset, $safePerPage)->values()->all(),
+            'meta' => [
+                'current_page' => $safePage,
+                'last_page' => $lastPage,
+                'per_page' => $safePerPage,
+                'total' => $total,
+                'from' => $total > 0 ? $offset + 1 : null,
+                'to' => $total > 0 ? min($offset + $safePerPage, $total) : null,
+                'unfiltered_total' => $unfilteredTotal,
+            ],
+        ];
+    }
+
+    private function breakdownsQuery(
+        ?int $assetId,
+        ?int $plantId,
+        CarbonInterface $from,
+        CarbonInterface $to,
+    ): Builder {
+        return WorkOrder::query()
+            ->where('type', 'Corrective_Breakdown')
+            ->where('requires_downtime', true)
+            ->where('status', '!=', WorkOrder::STATUS_REJECTED)
+            ->when($assetId, fn (Builder $q) => $q->where('asset_item_id', $assetId))
+            ->when($plantId, fn (Builder $q) => $q->where('plant_id', $plantId))
+            ->where(function (Builder $q) use ($from, $to): void {
+                $q->whereBetween('downtime_start_at', [$from, $to])
+                    ->orWhere(function (Builder $fallback) use ($from, $to): void {
+                        $fallback->whereNull('downtime_start_at')
+                            ->whereBetween('created_at', [$from, $to]);
+                    });
+            });
+    }
+
+    private function downtimeMinutes(WorkOrder $order, CarbonInterface $asOf): int
+    {
+        if ($order->mttr_minutes !== null) {
+            return max(0, (int) $order->mttr_minutes);
+        }
+
+        $record = $order->downtimeRecord;
+        if ($record) {
+            if ($record->total_downtime_minutes !== null) {
+                return max(0, (int) $record->total_downtime_minutes);
+            }
+            if ($record->started_at) {
+                $end = $record->ended_at ? Carbon::parse($record->ended_at) : $asOf;
+
+                return max(0, (int) round(Carbon::parse($record->started_at)->diffInMinutes($end)));
+            }
+        }
+
+        if ($order->downtime_start_at) {
+            $end = $order->downtime_end_at ? Carbon::parse($order->downtime_end_at) : $asOf;
+
+            return max(0, (int) round(Carbon::parse($order->downtime_start_at)->diffInMinutes($end)));
+        }
+
+        return 0;
+    }
+
+    /**
+     * @param  Collection<int, WorkOrder>  $breakdowns
+     * @return array{failure_count: int, downtime_hours: float, operating_hours: float, mtbf_hours: float}
+     */
+    private function computeMtbf(
+        int $assetCount,
+        int $days,
+        Collection $breakdowns,
+        CarbonInterface $asOf,
+    ): array {
+        $totalPeriodHours = max(0, $assetCount) * $days * 24;
+        $downtimeMinutes = (int) $breakdowns->sum(fn (WorkOrder $order) => $this->downtimeMinutes($order, $asOf));
+        $downtimeHours = round($downtimeMinutes / 60, 2);
+        $operatingHours = max(0.0, round($totalPeriodHours - $downtimeHours, 1));
+        $failureCount = $breakdowns->count();
+
+        $mtbfHours = $failureCount > 0
+            ? round($operatingHours / $failureCount, 1)
+            : $operatingHours;
+
+        return [
+            'failure_count' => $failureCount,
+            'downtime_hours' => $downtimeHours,
+            'operating_hours' => $operatingHours,
+            'mtbf_hours' => $mtbfHours,
+        ];
+    }
+
+    private function ratingFor(float $mtbfHours): string
+    {
+        if ($mtbfHours >= 500) {
+            return 'EXCELLENT';
+        }
+        if ($mtbfHours >= 200) {
+            return 'GOOD';
+        }
+
+        return 'POOR_RELIABILITY';
+    }
+
+    /**
+     * @param  Collection<int, AssetItem>  $assets
+     * @param  Collection<int, WorkOrder>  $breakdowns
+     * @return list<array<string, mixed>>
+     */
+    private function leastReliableAssets(
+        Collection $assets,
+        Collection $breakdowns,
+        int $days,
+        CarbonInterface $asOf,
+    ): array {
+        $byAsset = $breakdowns->groupBy('asset_item_id');
+
+        return $assets
+            ->filter(fn (AssetItem $asset) => $byAsset->has($asset->id))
+            ->map(function (AssetItem $asset) use ($byAsset, $days, $asOf): array {
+                $assetBreakdowns = $byAsset->get($asset->id, collect());
+                $stats = $this->computeMtbf(1, $days, $assetBreakdowns, $asOf);
+
+                return [
+                    'asset_id' => $asset->id,
+                    'name' => $asset->name,
+                    'serial_number' => $asset->serial_number,
+                    'reliability_rating' => $this->ratingFor($stats['mtbf_hours']),
+                    ...$stats,
+                ];
+            })
+            ->sortBy('mtbf_hours')
+            ->take(10)
+            ->values()
+            ->all();
+    }
+
+    /**
+     * @param  Collection<int, AssetItem>  $assets
+     * @param  Collection<int, WorkOrder>  $breakdowns
+     * @return list<array<string, mixed>>
+     */
+    private function groupByCategory(
+        Collection $assets,
+        Collection $breakdowns,
+        int $days,
+        CarbonInterface $asOf,
+    ): array {
+        $assetCategoryMap = $assets->pluck('asset_category_id', 'id');
+
+        return $assets
+            ->groupBy(fn (AssetItem $asset) => $asset->asset_category_id ?? 'uncategorized')
+            ->map(function (Collection $categoryAssets, $key) use ($breakdowns, $assetCategoryMap, $days, $asOf): array {
+                $category = $categoryAssets->first()?->category;
+                $catBreakdowns = $breakdowns->filter(
+                    fn (WorkOrder $order) => ($assetCategoryMap->get($order->asset_item_id) ?? 'uncategorized') === $key
+                );
+                $stats = $this->computeMtbf($categoryAssets->count(), $days, $catBreakdowns, $asOf);
+
+                return [
+                    'category_id' => $key === 'uncategorized' ? null : (int) $key,
+                    'name' => $category?->name ?? 'Uncategorized',
+                    'asset_count' => $categoryAssets->count(),
+                    'reliability_rating' => $this->ratingFor($stats['mtbf_hours']),
+                    ...$stats,
+                ];
+            })
+            ->sortBy('mtbf_hours')
+            ->values()
+            ->all();
+    }
+
+    /**
+     * @param  Collection<int, AssetItem>  $assets
+     * @param  Collection<int, WorkOrder>  $breakdowns
+     * @return list<array<string, mixed>>
+     */
+    private function groupByPlant(
+        Collection $assets,
+        Collection $breakdowns,
+        int $days,
+        CarbonInterface $asOf,
+    ): array {
+        return $assets
+            ->groupBy('plant_id')
+            ->map(function (Collection $plantAssets, $plantId) use ($breakdowns, $days, $asOf): array {
+                $plant = $plantAssets->first()?->plant;
+                $plantBreakdowns = $breakdowns->where('plant_id', (int) $plantId);
+                $stats = $this->computeMtbf($plantAssets->count(), $days, $plantBreakdowns, $asOf);
+
+                return [
+                    'plant_id' => (int) $plantId,
+                    'name' => $plant?->plant_name ?? "Plant #{$plantId}",
+                    'code' => $plant?->code,
+                    'asset_count' => $plantAssets->count(),
+                    'reliability_rating' => $this->ratingFor($stats['mtbf_hours']),
+                    ...$stats,
+                ];
+            })
+            ->sortBy('mtbf_hours')
+            ->values()
+            ->all();
+    }
+
+    /**
+     * @param  Collection<int, WorkOrder>  $breakdowns
+     * @return list<array<string, mixed>>
+     */
+    private function buildTrend(
+        int $assetCount,
+        Collection $breakdowns,
+        CarbonInterface $start,
+        CarbonInterface $end,
+        string $granularity,
+    ): array {
+        $buckets = [];
+        $cursor = $start->copy();
+        $bucketDays = match ($granularity) {
+            'daily' => 1,
+            'monthly' => 30,
+            default => 7,
+        };
+
+        while ($cursor->lte($end)) {
+            [$key, $label] = $this->bucketKeyAndLabel($cursor, $granularity);
+            if (! isset($buckets[$key])) {
+                $buckets[$key] = [
+                    'period_key' => $key,
+                    'label' => $label,
+                    'orders' => collect(),
+                ];
+            }
+
+            $cursor = match ($granularity) {
+                'daily' => $cursor->addDay(),
+                'monthly' => $cursor->addMonthNoOverflow()->startOfMonth(),
+                default => $cursor->addWeek()->startOfWeek(),
+            };
+        }
+
+        foreach ($breakdowns as $order) {
+            $occurredAt = $order->downtime_start_at ?? $order->created_at ?? Carbon::now();
+            [$key, $label] = $this->bucketKeyAndLabel(Carbon::parse($occurredAt), $granularity);
+            if (! isset($buckets[$key])) {
+                $buckets[$key] = [
+                    'period_key' => $key,
+                    'label' => $label,
+                    'orders' => collect(),
+                ];
+            }
+            $buckets[$key]['orders']->push($order);
+        }
+
+        ksort($buckets);
+
+        return collect($buckets)
+            ->map(function (array $bucket) use ($assetCount, $bucketDays, $end): array {
+                $stats = $this->computeMtbf($assetCount, $bucketDays, $bucket['orders'], $end);
+
+                return [
+                    'period_key' => $bucket['period_key'],
+                    'label' => $bucket['label'],
+                    'failure_count' => $stats['failure_count'],
+                    'mtbf_hours' => $stats['mtbf_hours'],
+                ];
+            })
+            ->values()
+            ->all();
+    }
+
+    /**
+     * @return array{0: string, 1: string}
+     */
+    private function bucketKeyAndLabel(CarbonInterface $date, string $granularity): array
+    {
+        return match ($granularity) {
+            'daily' => [$date->format('Y-m-d'), $date->format('M j')],
+            'monthly' => [$date->format('Y-m'), $date->format('M Y')],
+            default => [
+                $date->copy()->startOfWeek()->format('Y-m-d'),
+                $date->copy()->startOfWeek()->format('M j'),
+            ],
+        };
+    }
+}
+
