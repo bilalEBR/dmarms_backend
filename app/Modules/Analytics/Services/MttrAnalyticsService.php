@@ -27,6 +27,9 @@ class MttrAnalyticsService
         ?string $granularity = null,
         ?string $dateFrom = null,
         ?string $dateTo = null,
+        ?string $search = null,
+        int $page = 1,
+        int $perPage = 10,
     ): array {
         if ($dateFrom && $dateTo) {
             $currentStart = Carbon::parse($dateFrom)->startOfDay();
@@ -72,6 +75,7 @@ class MttrAnalyticsService
 
         $resolvedGranularity = $granularity ?? ($effectiveDays <= 14 ? 'daily' : ($effectiveDays <= 90 ? 'weekly' : 'monthly'));
         $hasSufficientData = $currentStats['completed_repairs'] > 0;
+        $assetTable = $this->buildAssetTable($currentOrders, $search, $page, $perPage);
 
         return [
             'asset_id' => $assetId,
@@ -97,6 +101,68 @@ class MttrAnalyticsService
             'by_fault_category' => $this->groupByFaultCategory($currentOrders),
             'by_plant' => $isCompanyScope ? $this->groupByPlant($currentOrders) : [],
             'trend' => $this->buildTrend($currentOrders, $currentStart, $now, $resolvedGranularity),
+            'table_rows' => $assetTable['rows'],
+            'table_meta' => $assetTable['meta'],
+        ];
+    }
+
+    /**
+     * @param  Collection<int, WorkOrder>  $orders
+     * @return array{rows: list<array<string, mixed>>, meta: array<string, int|null>}
+     */
+    private function buildAssetTable(
+        Collection $orders,
+        ?string $search,
+        int $page,
+        int $perPage,
+    ): array {
+        $allRows = $orders
+            ->groupBy('asset_item_id')
+            ->map(function (Collection $group, $assetId): array {
+                $asset = $group->first()?->assetItem;
+                $stats = $this->aggregateOrders($group);
+                $lastClosed = $group
+                    ->map(fn (WorkOrder $order) => $this->orderDateString($order))
+                    ->max();
+
+                return [
+                    'asset_id' => (int) $assetId,
+                    'name' => $asset?->name ?? "Asset #{$assetId}",
+                    'serial_number' => $asset?->serial_number,
+                    'last_repair_date' => $lastClosed,
+                    ...$stats,
+                ];
+            })
+            ->sortByDesc('mttr_minutes')
+            ->values();
+
+        $unfilteredTotal = $allRows->count();
+        $needle = trim((string) $search);
+
+        $filtered = $allRows
+            ->when($needle !== '', fn (Collection $rows) => $rows->filter(
+                fn (array $row) => str_contains(mb_strtolower($row['name']), mb_strtolower($needle))
+                    || ($row['serial_number'] && str_contains(mb_strtolower($row['serial_number']), mb_strtolower($needle)))
+            ))
+            ->values();
+
+        $total = $filtered->count();
+        $safePerPage = max(1, min(100, $perPage));
+        $lastPage = max(1, (int) ceil($total / $safePerPage));
+        $safePage = max(1, min($page, $lastPage));
+        $offset = ($safePage - 1) * $safePerPage;
+
+        return [
+            'rows' => $filtered->slice($offset, $safePerPage)->values()->all(),
+            'meta' => [
+                'current_page' => $safePage,
+                'last_page' => $lastPage,
+                'per_page' => $safePerPage,
+                'total' => $total,
+                'from' => $total > 0 ? $offset + 1 : null,
+                'to' => $total > 0 ? min($offset + $safePerPage, $total) : null,
+                'unfiltered_total' => $unfilteredTotal,
+            ],
         ];
     }
 
