@@ -4,6 +4,9 @@ namespace Tests\Feature\Analytics;
 
 use App\Modules\Asset\Models\AssetCategory;
 use App\Modules\Asset\Models\AssetItem;
+use App\Modules\Auth\Models\GroupShiftSchedule;
+use App\Modules\Auth\Models\ShiftGroup;
+use App\Modules\Auth\Models\ShiftTemplate;
 use App\Modules\Auth\Models\User;
 use App\Modules\Inventory\Models\SparePart;
 use App\Modules\Inventory\Models\SparePartCategory;
@@ -194,7 +197,16 @@ class AnalyticsTenancyIsolationTest extends TestCase
         WorkOrderSparePart::create(['tenant_id' => $tenantA->id, 'plant_id' => $plantA1->id, 'work_order_id' => $woA1->id, 'spare_part_id' => $partA1->id, 'quantity_used' => 1, 'unit_cost' => 1000, 'total_cost' => 1000]);
         WorkOrderSparePart::create(['tenant_id' => $tenantA->id, 'plant_id' => $plantA2->id, 'work_order_id' => $woA2->id, 'spare_part_id' => $partA2->id, 'quantity_used' => 1, 'unit_cost' => 5000, 'total_cost' => 5000]);
 
-        // 1. Cross-Plant Isolation: PM A1 passes ?plant_id=A2 -> still sees ONLY Plant A1!
+        // Seed shift roster in Plant A1 (8h) and Plant A2 (16h)
+        $groupA1 = ShiftGroup::create(['tenant_id' => $tenantA->id, 'plant_id' => $plantA1->id, 'name' => 'G A1', 'code' => 'GA1', 'color' => '#2563eb', 'is_active' => true]);
+        $shiftA1 = ShiftTemplate::create(['tenant_id' => $tenantA->id, 'plant_id' => $plantA1->id, 'shift_name' => 'S A1', 'start_time' => '08:00:00', 'end_time' => '16:00:00', 'is_active' => true]);
+        GroupShiftSchedule::create(['tenant_id' => $tenantA->id, 'plant_id' => $plantA1->id, 'shift_group_id' => $groupA1->id, 'shift_template_id' => $shiftA1->id, 'schedule_date' => $now->toDateString(), 'is_rest_day' => false]);
+
+        $groupA2 = ShiftGroup::create(['tenant_id' => $tenantA->id, 'plant_id' => $plantA2->id, 'name' => 'G A2', 'code' => 'GA2', 'color' => '#16a34a', 'is_active' => true]);
+        $shiftA2 = ShiftTemplate::create(['tenant_id' => $tenantA->id, 'plant_id' => $plantA2->id, 'shift_name' => 'S A2', 'start_time' => '00:00:00', 'end_time' => '16:00:00', 'is_active' => true]);
+        GroupShiftSchedule::create(['tenant_id' => $tenantA->id, 'plant_id' => $plantA2->id, 'shift_group_id' => $groupA2->id, 'shift_template_id' => $shiftA2->id, 'schedule_date' => $now->toDateString(), 'is_rest_day' => false]);
+
+        // 1. Cross-Plant Isolation: PM A1 passes ?plant_id=A2 -> still sees ONLY Plant A1 (8h operating time)!
         $this->actingAs($pmA1, 'sanctum')
             ->getJson("/api/v1/analytics/mttr?plant_id={$plantA2->id}")
             ->assertOk()
@@ -205,7 +217,9 @@ class AnalyticsTenancyIsolationTest extends TestCase
             ->getJson("/api/v1/analytics/mtbf?plant_id={$plantA2->id}")
             ->assertOk()
             ->assertJsonPath('data.asset_count', 1)
-            ->assertJsonPath('data.failure_count', 1);
+            ->assertJsonPath('data.failure_count', 1)
+            ->assertJsonPath('data.scheduled_operating_hours', 8)
+            ->assertJsonPath('data.operating_hours_source', 'shift_roster');
 
         $this->actingAs($pmA1, 'sanctum')
             ->getJson("/api/v1/analytics/asset-cost?plant_id={$plantA2->id}")
@@ -215,7 +229,9 @@ class AnalyticsTenancyIsolationTest extends TestCase
         $this->actingAs($pmA1, 'sanctum')
             ->getJson("/api/v1/analytics/downtime-analysis/{$plantA2->id}")
             ->assertOk()
-            ->assertJsonPath('data.total_downtime_hours', 1);
+            ->assertJsonPath('data.total_downtime_hours', 1)
+            ->assertJsonPath('data.scheduled_hours', 8)
+            ->assertJsonPath('data.operating_hours_source', 'shift_roster');
 
         // 2. Cross-Tenant Isolation: Tenant B's Company Manager passes ?plant_id=A1 -> sees ZERO Tenant A data!
         $this->actingAs($cmB, 'sanctum')
@@ -228,7 +244,8 @@ class AnalyticsTenancyIsolationTest extends TestCase
             ->getJson("/api/v1/analytics/mtbf?plant_id={$plantA1->id}")
             ->assertOk()
             ->assertJsonPath('data.asset_count', 0)
-            ->assertJsonPath('data.failure_count', 0);
+            ->assertJsonPath('data.failure_count', 0)
+            ->assertJsonPath('data.scheduled_operating_hours', 0);
 
         $this->actingAs($cmB, 'sanctum')
             ->getJson("/api/v1/analytics/asset-cost?plant_id={$plantA1->id}")
@@ -238,7 +255,8 @@ class AnalyticsTenancyIsolationTest extends TestCase
         $this->actingAs($cmB, 'sanctum')
             ->getJson("/api/v1/analytics/downtime-analysis/{$plantA1->id}")
             ->assertOk()
-            ->assertJsonPath('data.total_downtime_hours', 0);
+            ->assertJsonPath('data.total_downtime_hours', 0)
+            ->assertJsonPath('data.operating_hours_source', 'calendar_24h');
     }
 }
 

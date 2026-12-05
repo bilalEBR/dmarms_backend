@@ -21,11 +21,15 @@ class GroupShiftSchedule extends Model
         'shift_template_id',
         'schedule_date',
         'is_rest_day',
+        'effective_from',
+        'effective_to',
     ];
 
     protected $casts = [
         'is_rest_day' => 'boolean',
         'schedule_date' => 'date:Y-m-d',
+        'effective_from' => 'datetime',
+        'effective_to' => 'datetime',
     ];
 
     public function tenant(): BelongsTo

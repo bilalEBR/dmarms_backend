@@ -21,6 +21,21 @@ class WorkOrderWorkflowService
     public function create(array $attributes, AssetItem $asset, bool $requiresDowntime): WorkOrder
     {
         return DB::transaction(function () use ($attributes, $asset, $requiresDowntime) {
+            $isPreventive = ($attributes['type'] ?? null) === 'Preventive_Scheduled'
+                || ($attributes['source'] ?? null) === WorkOrder::SOURCE_PM;
+
+            if ($requiresDowntime && ! $isPreventive) {
+                $existingOpen = $this->blockingBreakdownWorkOrdersQuery($asset->id)
+                    ->lockForUpdate()
+                    ->first();
+
+                if ($existingOpen) {
+                    $this->fail(
+                        "Machine {$asset->name} already has an active breakdown work order ({$existingOpen->work_order_number})."
+                    );
+                }
+            }
+
             $now = Carbon::now();
 
             $workOrder = WorkOrder::create([
@@ -453,11 +468,38 @@ class WorkOrderWorkflowService
             ->where('id', '!=', $workOrder->id)
             ->whereIn('status', WorkOrder::OPEN_STATUSES)
             ->where('requires_downtime', true)
+            ->where(function ($query) {
+                $query->whereNull('production_verification_status')
+                    ->orWhere('production_verification_status', '!=', WorkOrder::PRODUCTION_APPROVED);
+            })
             ->exists();
 
         if (! $otherOpen) {
             AssetItem::whereKey($workOrder->asset_item_id)->update(['status' => 'Operating']);
         }
+    }
+
+    /**
+     * Query open corrective (non-preventive) downtime work orders that have not
+     * yet passed the Production Release Gate.
+     */
+    private function blockingBreakdownWorkOrdersQuery(int $assetId)
+    {
+        return WorkOrder::where('asset_item_id', $assetId)
+            ->whereIn('status', WorkOrder::OPEN_STATUSES)
+            ->where('requires_downtime', true)
+            ->where(function ($query) {
+                $query->whereNull('type')
+                    ->orWhere('type', '!=', 'Preventive_Scheduled');
+            })
+            ->where(function ($query) {
+                $query->whereNull('source')
+                    ->orWhere('source', '!=', WorkOrder::SOURCE_PM);
+            })
+            ->where(function ($query) {
+                $query->whereNull('production_verification_status')
+                    ->orWhere('production_verification_status', '!=', WorkOrder::PRODUCTION_APPROVED);
+            });
     }
 
     public function calculateMttr(WorkOrder $workOrder): ?int

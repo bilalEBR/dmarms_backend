@@ -160,7 +160,7 @@ class MtbfAnalyticsTest extends TestCase
             'mttr_minutes' => 600,
         ]);
 
-        // Plant total: 2 assets * 30d * 24h = 1440h; downtime = 5h; operating = 1435h; 3 failures -> 478.3 hrs (GOOD)
+        // Plant total: 30d * 24h = 720h (not multiplied by asset count); downtime = 5h; operating = 715h; 3 failures -> 238.3 hrs (GOOD)
         $response = $this->actingAs($manager, 'sanctum')
             ->getJson('/api/v1/analytics/mtbf?days=30');
 
@@ -169,8 +169,8 @@ class MtbfAnalyticsTest extends TestCase
             ->assertJsonPath('data.asset_count', 2)
             ->assertJsonPath('data.failure_count', 3)
             ->assertJsonPath('data.downtime_hours', 5)
-            ->assertJsonPath('data.operating_hours', 1435)
-            ->assertJsonPath('data.mtbf_hours', 478.3)
+            ->assertJsonPath('data.operating_hours', 715)
+            ->assertJsonPath('data.mtbf_hours', 238.3)
             ->assertJsonPath('data.reliability_rating', 'GOOD');
 
         $leastReliable = $response->json('data.least_reliable_assets');

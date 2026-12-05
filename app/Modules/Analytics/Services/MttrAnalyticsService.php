@@ -269,7 +269,8 @@ class MttrAnalyticsService
                 return null;
             }
 
-            $date = $this->orderDateString($order);
+            $at = $this->orderTimestamp($order);
+            $date = $at->toDateString();
             $override = $userOverrides->get($tech->id . '|' . $date);
 
             if ($override && $override->shift_template_id) {
@@ -277,11 +278,19 @@ class MttrAnalyticsService
                 $scheduled = $groupSchedules->get($slotKey);
 
                 if ($scheduled && $scheduled->isNotEmpty()) {
+                    $activeAtRepair = $scheduled->filter(function (GroupShiftSchedule $row) use ($at): bool {
+                        $afterStart = $row->effective_from === null || $at->gte($row->effective_from);
+                        $beforeEnd = $row->effective_to === null || $at->lt($row->effective_to);
+
+                        return $afterStart && $beforeEnd;
+                    });
+
+                    $pool = $activeAtRepair->isNotEmpty() ? $activeAtRepair : $scheduled;
                     $ownMatch = $tech->shift_group_id
-                        ? $scheduled->firstWhere('shift_group_id', $tech->shift_group_id)
+                        ? $pool->firstWhere('shift_group_id', $tech->shift_group_id)
                         : null;
 
-                    return ($ownMatch ?? $scheduled->first())?->group;
+                    return ($ownMatch ?? $pool->first())?->group;
                 }
             }
 
@@ -307,11 +316,16 @@ class MttrAnalyticsService
             ->all();
     }
 
-    private function orderDateString(WorkOrder $order): string
+    private function orderTimestamp(WorkOrder $order): Carbon
     {
         $at = $order->closed_at ?? $order->downtime_end_at ?? $order->updated_at ?? Carbon::now();
 
-        return Carbon::parse($at)->toDateString();
+        return Carbon::parse($at);
+    }
+
+    private function orderDateString(WorkOrder $order): string
+    {
+        return $this->orderTimestamp($order)->toDateString();
     }
 
     /**
