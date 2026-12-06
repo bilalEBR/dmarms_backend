@@ -32,3 +32,17 @@ dmarms-backend/
 │       └── Analytics/        # MTBF, MTTR, Maintenance Cost ("Repair vs Replace")
 │
 └── database/                 # Central Master Seeder & Local DB Infrastructure
+```
+
+## Local development
+
+Use PHP 8.2 or newer with the `pdo_sqlite` extension enabled, plus Node.js and npm. Check the active PHP configuration with `php --ini` and verify the extension with `php -m`. If it is disabled, enable `extension=pdo_sqlite` in the active `php.ini` and restart the terminal.
+
+From `dmarms_frontend`, run:
+
+```powershell
+npm install
+npm run dev
+```
+
+The development command prepares the ignored backend `.env`, generates an application key when needed, creates the SQLite database, and applies pending migrations. It then starts the Laravel API at `http://127.0.0.1:8000` and the Next.js frontend at `http://localhost:3000` together. Use `npm run dev:frontend` to start only the frontend.
