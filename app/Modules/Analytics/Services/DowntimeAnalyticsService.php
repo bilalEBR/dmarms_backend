@@ -15,6 +15,7 @@ class DowntimeAnalyticsService
 {
     public function __construct(
         private readonly PlantOperatingHoursService $operatingHoursService,
+        private readonly AnalyticsThresholdService $thresholdService,
     ) {}
     /**
      * Build Downtime Analysis: KPIs, Availability %, Pareto, Stacked Timeline,
@@ -118,6 +119,7 @@ class DowntimeAnalyticsService
             ->get();
 
         $liveFeed = $this->buildLiveFeed($openRecords, $now, $search, $priorityFilter, $page, $perPage);
+        $threshold = $this->thresholdService->forPlant($effectivePlantId);
 
         return [
             'plant_id' => $effectivePlantId,
@@ -128,6 +130,11 @@ class DowntimeAnalyticsService
             'asset_count' => $assetCount,
             'scheduled_hours' => $scheduledHours,
             'operating_hours_source' => $hoursSource,
+            'rating' => $this->thresholdService->rateAvailability($availabilityPercent, $threshold),
+            'thresholds' => [
+                'healthy_percent' => $threshold['availability_healthy_percent'],
+                'moderate_percent' => $threshold['availability_moderate_percent'],
+            ],
             'total_downtime_hours' => $currentStats['total_hours'],
             'breakdown_hours' => $currentStats['breakdown_hours'],
             'utility_other_hours' => $currentStats['utility_other_hours'],

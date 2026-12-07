@@ -15,6 +15,7 @@ class MtbfAnalyticsService
 {
     public function __construct(
         private readonly PlantOperatingHoursService $operatingHoursService,
+        private readonly AnalyticsThresholdService $thresholdService,
     ) {}
     /**
      * Build MTBF summary, asset/category/plant breakdowns, and trend data.
@@ -106,6 +107,9 @@ class MtbfAnalyticsService
             $perPage,
         );
 
+        $threshold = $this->thresholdService->forPlant($effectivePlantId);
+        $scaledThresholds = $this->thresholdService->scaleMtbfThresholds($threshold, $totalScheduledHours);
+
         return [
             'asset_id' => $assetId,
             'asset_name' => $assetId ? $assets->first()?->name : null,
@@ -124,7 +128,8 @@ class MtbfAnalyticsService
             'mtbf_hours' => $currentStats['mtbf_hours'],
             'previous_mtbf_hours' => $previousStats['failure_count'] > 0 ? $previousStats['mtbf_hours'] : null,
             'change_percent' => $changePercent,
-            'reliability_rating' => $this->ratingFor($currentStats['mtbf_hours']),
+            'reliability_rating' => $this->thresholdService->rateMtbf($currentStats['mtbf_hours'], $scaledThresholds),
+            'thresholds' => $scaledThresholds,
             'has_failures' => $currentStats['failure_count'] > 0,
             'least_reliable_assets' => $this->leastReliableAssets($assets, $currentBreakdowns, $currentPlantHours, $effectiveDays, $now),
             'by_category' => $this->groupByCategory($assets, $currentBreakdowns, $currentPlantHours, $effectiveDays, $now),
@@ -196,12 +201,14 @@ class MtbfAnalyticsService
                 $assetBreakdowns = $byAsset->get($asset->id, collect());
                 $scheduled = (float) ($plantHours[(int) $asset->plant_id]['hours'] ?? ($days * 24));
                 $stats = $this->computeMtbfWithScheduled($scheduled, $assetBreakdowns, $asOf);
+                $plantThreshold = $this->thresholdService->forPlant((int) $asset->plant_id);
+                $scaled = $this->thresholdService->scaleMtbfThresholds($plantThreshold, $scheduled);
 
                 return [
                     'asset_id' => $asset->id,
                     'name' => $asset->name,
                     'serial_number' => $asset->serial_number,
-                    'reliability_rating' => $this->ratingFor($stats['mtbf_hours']),
+                    'reliability_rating' => $this->thresholdService->rateMtbf($stats['mtbf_hours'], $scaled),
                     ...$stats,
                 ];
             })
@@ -358,12 +365,14 @@ class MtbfAnalyticsService
                 $assetBreakdowns = $byAsset->get($asset->id, collect());
                 $scheduled = (float) ($plantHours[(int) $asset->plant_id]['hours'] ?? ($days * 24));
                 $stats = $this->computeMtbfWithScheduled($scheduled, $assetBreakdowns, $asOf);
+                $plantThreshold = $this->thresholdService->forPlant((int) $asset->plant_id);
+                $scaled = $this->thresholdService->scaleMtbfThresholds($plantThreshold, $scheduled);
 
                 return [
                     'asset_id' => $asset->id,
                     'name' => $asset->name,
                     'serial_number' => $asset->serial_number,
-                    'reliability_rating' => $this->ratingFor($stats['mtbf_hours']),
+                    'reliability_rating' => $this->thresholdService->rateMtbf($stats['mtbf_hours'], $scaled),
                     ...$stats,
                 ];
             })
@@ -401,12 +410,15 @@ class MtbfAnalyticsService
                     ->unique()
                     ->sum(fn ($plantId) => (float) ($plantHours[(int) $plantId]['hours'] ?? ($days * 24)));
                 $stats = $this->computeMtbfWithScheduled($scheduled, $catBreakdowns, $asOf);
+                $firstPlantId = $categoryAssets->pluck('plant_id')->filter()->first();
+                $catThreshold = $this->thresholdService->forPlant($firstPlantId ? (int) $firstPlantId : null);
+                $scaled = $this->thresholdService->scaleMtbfThresholds($catThreshold, $scheduled);
 
                 return [
                     'category_id' => $key === 'uncategorized' ? null : (int) $key,
                     'name' => $category?->name ?? 'Uncategorized',
                     'asset_count' => $categoryAssets->count(),
-                    'reliability_rating' => $this->ratingFor($stats['mtbf_hours']),
+                    'reliability_rating' => $this->thresholdService->rateMtbf($stats['mtbf_hours'], $scaled),
                     ...$stats,
                 ];
             })
@@ -435,13 +447,15 @@ class MtbfAnalyticsService
                 $plantBreakdowns = $breakdowns->where('plant_id', (int) $plantId);
                 $plantHoursTotal = (float) ($plantHours[(int) $plantId]['hours'] ?? ($days * 24));
                 $stats = $this->computeMtbfWithScheduled($plantHoursTotal, $plantBreakdowns, $asOf);
+                $plantThreshold = $this->thresholdService->forPlant((int) $plantId);
+                $scaled = $this->thresholdService->scaleMtbfThresholds($plantThreshold, $plantHoursTotal);
 
                 return [
                     'plant_id' => (int) $plantId,
                     'name' => $plant?->plant_name ?? "Plant #{$plantId}",
                     'code' => $plant?->code,
                     'asset_count' => $plantAssets->count(),
-                    'reliability_rating' => $this->ratingFor($stats['mtbf_hours']),
+                    'reliability_rating' => $this->thresholdService->rateMtbf($stats['mtbf_hours'], $scaled),
                     ...$stats,
                 ];
             })

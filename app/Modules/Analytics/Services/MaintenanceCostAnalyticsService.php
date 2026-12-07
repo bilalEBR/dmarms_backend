@@ -2,7 +2,9 @@
 
 namespace App\Modules\Analytics\Services;
 
+use App\Modules\Asset\Models\AssetItem;
 use App\Modules\Auth\Models\User;
+use App\Modules\Auth\Services\PlantOperatingHoursService;
 use App\Modules\Maintenance\Models\WorkOrderSparePart;
 use Carbon\Carbon;
 use Carbon\CarbonInterface;
@@ -11,6 +13,11 @@ use Illuminate\Support\Collection;
 
 class MaintenanceCostAnalyticsService
 {
+    public function __construct(
+        private readonly PlantOperatingHoursService $operatingHoursService,
+        private readonly AnalyticsThresholdService $thresholdService,
+    ) {}
+
     /**
      * Build spare-parts-only maintenance cost analytics and Repair vs. Replace watchlist.
      *
@@ -77,6 +84,16 @@ class MaintenanceCostAnalyticsService
             ])
             ->get();
 
+        $threshold = $this->thresholdService->forPlant($effectivePlantId);
+        $plantIds = $effectivePlantId
+            ? [$effectivePlantId]
+            : AssetItem::query()->distinct()->pluck('plant_id')->filter()->map(fn ($id) => (int) $id)->all();
+        $plantHours = $this->operatingHoursService->scheduledHoursByPlant($plantIds, $currentStart, $now, $effectiveDays);
+        $scheduledHours = $effectivePlantId && isset($plantHours[$effectivePlantId])
+            ? round((float) $plantHours[$effectivePlantId]['hours'], 1)
+            : (! empty($plantHours) ? round((float) collect($plantHours)->sum('hours'), 1) : (float) ($effectiveDays * 24));
+        $scaledCost = $this->thresholdService->scaleCostThresholds($threshold, $scheduledHours);
+
         $topAssets = $this->groupByAsset($currentParts);
         $watchlistResult = $this->buildWatchlist(
             $cumulativeParts,
@@ -84,6 +101,8 @@ class MaintenanceCostAnalyticsService
             $watchlistStatus,
             $page,
             $perPage,
+            (float) $threshold['cost_watchlist_percent'],
+            (float) $threshold['cost_replace_percent'],
         );
 
         return [
@@ -93,6 +112,13 @@ class MaintenanceCostAnalyticsService
             'date_from' => $currentStart->toDateString(),
             'date_to' => $now->toDateString(),
             'currency' => 'ETB',
+            'scheduled_operating_hours' => $scheduledHours,
+            'rating' => $this->thresholdService->rateCost($currentStats['total_cost'], $scaledCost),
+            'thresholds' => [
+                ...$scaledCost,
+                'watchlist_percent' => $threshold['cost_watchlist_percent'],
+                'replace_percent' => $threshold['cost_replace_percent'],
+            ],
             'total_cost' => $currentStats['total_cost'],
             'imported_cost' => $currentStats['imported_cost'],
             'local_cost' => $currentStats['local_cost'],
@@ -274,11 +300,13 @@ class MaintenanceCostAnalyticsService
         string $statusFilter,
         int $page,
         int $perPage,
+        float $watchlistPercent = 50.0,
+        float $replacePercent = 70.0,
     ): array {
         $allRows = $cumulativeParts
             ->filter(fn (WorkOrderSparePart $p) => $p->workOrder?->assetItem !== null)
             ->groupBy(fn (WorkOrderSparePart $p) => $p->workOrder->asset_item_id)
-            ->map(function (Collection $group, $assetId): array {
+            ->map(function (Collection $group, $assetId) use ($watchlistPercent, $replacePercent): array {
                 $asset = $group->first()->workOrder->assetItem;
                 $stats = $this->aggregateParts($group);
                 $purchaseCost = (float) ($asset->purchase_cost ?? 0);
@@ -288,8 +316,8 @@ class MaintenanceCostAnalyticsService
 
                 $recommendation = match (true) {
                     $ratio === null => 'NO_PURCHASE_COST',
-                    $ratio >= 70 => 'REPLACE_RECOMMENDED',
-                    $ratio >= 50 => 'WATCHLIST',
+                    $ratio >= $replacePercent => 'REPLACE_RECOMMENDED',
+                    $ratio >= $watchlistPercent => 'WATCHLIST',
                     default => 'MAINTAIN',
                 };
 

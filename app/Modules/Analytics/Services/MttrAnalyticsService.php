@@ -14,6 +14,10 @@ use Illuminate\Support\Collection;
 
 class MttrAnalyticsService
 {
+    public function __construct(
+        private readonly AnalyticsThresholdService $thresholdService,
+    ) {}
+
     /**
      * Build MTTR summary, breakdowns, and trend data for completed breakdown repairs.
      *
@@ -76,6 +80,7 @@ class MttrAnalyticsService
         $resolvedGranularity = $granularity ?? ($effectiveDays <= 14 ? 'daily' : ($effectiveDays <= 90 ? 'weekly' : 'monthly'));
         $hasSufficientData = $currentStats['completed_repairs'] > 0;
         $assetTable = $this->buildAssetTable($currentOrders, $search, $page, $perPage);
+        $threshold = $this->thresholdService->forPlant($effectivePlantId);
 
         return [
             'asset_id' => $assetId,
@@ -85,6 +90,11 @@ class MttrAnalyticsService
             'date_to' => $now->toDateString(),
             'granularity' => $resolvedGranularity,
             'has_sufficient_data' => $hasSufficientData,
+            'rating' => $hasSufficientData ? $this->thresholdService->rateMttr($currentStats['mttr_minutes'], $threshold) : null,
+            'thresholds' => [
+                'healthy_minutes' => $threshold['mttr_healthy_minutes'],
+                'moderate_minutes' => $threshold['mttr_moderate_minutes'],
+            ],
             'completed_repairs' => $currentStats['completed_repairs'],
             'total_unplanned_failures' => $currentStats['completed_repairs'],
             'total_downtime_minutes' => $currentStats['total_downtime_minutes'],
