@@ -78,6 +78,7 @@ class RepairLogService
 
             $now = Carbon::now();
             $photoPaths = $this->normalisePaths($data['photos'] ?? []);
+            $alreadyProductionApproved = $workOrder->production_verification_status === WorkOrder::PRODUCTION_APPROVED;
 
             $log = RepairLog::create([
                 'tenant_id' => $workOrder->tenant_id,
@@ -90,7 +91,7 @@ class RepairLogService
                 'labor_hours' => $data['labor_hours'] ?? 0,
                 'photo_path' => $photoPaths[0] ?? null,
                 'technical_manager_approved' => false,
-                'operator_verified' => false,
+                'operator_verified' => $alreadyProductionApproved,
                 'technical_review_status' => RepairLog::REVIEW_PENDING,
                 'submitted_at' => $now,
             ]);
@@ -123,11 +124,17 @@ class RepairLogService
             if ($workOrder->status !== WorkOrder::STATUS_COMPLETED) {
                 $workOrder->update([
                     'status' => WorkOrder::STATUS_READY_FOR_VERIFICATION,
-                    'handover_at' => $now,
+                    'handover_at' => $workOrder->handover_at ?? $now,
                     'ready_for_verification_at' => $now,
-                    'production_verification_status' => WorkOrder::PRODUCTION_PENDING,
-                    'production_verified_at' => null,
-                    'production_verified_by' => null,
+                    'production_verification_status' => $alreadyProductionApproved
+                        ? WorkOrder::PRODUCTION_APPROVED
+                        : WorkOrder::PRODUCTION_PENDING,
+                    'production_verified_at' => $alreadyProductionApproved
+                        ? $workOrder->production_verified_at
+                        : null,
+                    'production_verified_by' => $alreadyProductionApproved
+                        ? $workOrder->production_verified_by
+                        : null,
                     'production_rejection_reason' => null,
                 ]);
             }

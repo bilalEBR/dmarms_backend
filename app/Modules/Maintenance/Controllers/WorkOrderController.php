@@ -362,14 +362,18 @@ class WorkOrderController extends Controller
         $workOrder = WorkOrder::findOrFail($id);
         $latestLog = $workOrder->repairLog()->first();
 
-        if (! $latestLog) {
-            throw new HttpException(422, 'No repair log is available for production verification.');
-        }
-
-        if ($validated['decision'] === 'Approve') {
-            $this->repairLogs->approveProduction($latestLog, $request->user());
+        if ($latestLog) {
+            if ($validated['decision'] === 'Approve') {
+                $this->repairLogs->approveProduction($latestLog, $request->user());
+            } else {
+                $this->repairLogs->rejectProduction($latestLog, $request->user(), $validated['reason']);
+            }
         } else {
-            $this->repairLogs->rejectProduction($latestLog, $request->user(), $validated['reason']);
+            if ($validated['decision'] === 'Approve') {
+                $this->workflow->productionApprove($workOrder, $request->user());
+            } else {
+                $this->workflow->productionReject($workOrder, $request->user(), $validated['reason']);
+            }
         }
 
         return $this->respondWithDetail(

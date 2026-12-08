@@ -175,9 +175,11 @@ class WorkOrderPresenter
             'handover' => $isTechnician && $isAssignedTech && $workOrder->status === WorkOrder::STATUS_IN_PROGRESS,
             'submit_log' => $canSubmitLog,
             'verify_production' => $user->can('repair_logs.verify')
-                && $workOrder->status === WorkOrder::STATUS_READY_FOR_VERIFICATION
-                && $workOrder->production_verification_status === WorkOrder::PRODUCTION_PENDING
-                && $latestIsReviewable,
+                && in_array($workOrder->status, [
+                    WorkOrder::STATUS_HANDOVER,
+                    WorkOrder::STATUS_READY_FOR_VERIFICATION,
+                ], true)
+                && $workOrder->production_verification_status === WorkOrder::PRODUCTION_PENDING,
             'review_technical' => $isTechnicalManager
                 && $latestIsReviewable
                 && $latestLog?->technical_review_status === RepairLog::REVIEW_PENDING,

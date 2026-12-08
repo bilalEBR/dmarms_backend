@@ -183,21 +183,23 @@ class WorkOrderWorkflowService
             'handover_notes' => $notes,
         ]);
 
-        return $workOrder->fresh();
+        $fresh = $workOrder->fresh();
+        WorkOrderUpdatedBroadcast::dispatchSafely($fresh, 'handed_over', $actor);
+
+        return $fresh;
     }
 
     public function productionApprove(WorkOrder $workOrder, User $actor): WorkOrder
     {
-        if ($workOrder->status !== WorkOrder::STATUS_READY_FOR_VERIFICATION) {
+        if (! in_array($workOrder->status, [
+            WorkOrder::STATUS_HANDOVER,
+            WorkOrder::STATUS_READY_FOR_VERIFICATION,
+        ], true)) {
             $this->fail('The work order is not waiting for production verification.');
         }
 
         if ($workOrder->production_verification_status === WorkOrder::PRODUCTION_APPROVED) {
             $this->fail('The Production Release Gate has already been approved.');
-        }
-
-        if (! $workOrder->repairLog()->exists()) {
-            $this->fail('No repair log is available for production verification.');
         }
 
         $now = Carbon::now();
@@ -226,7 +228,10 @@ class WorkOrderWorkflowService
 
     public function productionReject(WorkOrder $workOrder, User $actor, string $reason): WorkOrder
     {
-        if ($workOrder->status !== WorkOrder::STATUS_READY_FOR_VERIFICATION) {
+        if (! in_array($workOrder->status, [
+            WorkOrder::STATUS_HANDOVER,
+            WorkOrder::STATUS_READY_FOR_VERIFICATION,
+        ], true)) {
             $this->fail('The work order is not waiting for production verification.');
         }
 
