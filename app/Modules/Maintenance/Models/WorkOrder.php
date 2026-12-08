@@ -23,7 +23,6 @@ class WorkOrder extends Model
     public const STATUS_HANDOVER = 'Handover';
     public const STATUS_READY_FOR_VERIFICATION = 'Ready_For_Verification';
     public const STATUS_REOPENED = 'Reopened';
-    public const STATUS_READY_FOR_CLOSURE = 'Ready_For_Closure';
     public const STATUS_COMPLETED = 'Completed';
     public const STATUS_REJECTED = 'Rejected';
 
@@ -34,7 +33,6 @@ class WorkOrder extends Model
         self::STATUS_HANDOVER,
         self::STATUS_READY_FOR_VERIFICATION,
         self::STATUS_REOPENED,
-        self::STATUS_READY_FOR_CLOSURE,
     ];
 
     public const PRODUCTION_PENDING = 'Pending';

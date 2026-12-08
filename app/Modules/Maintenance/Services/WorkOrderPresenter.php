@@ -161,8 +161,8 @@ class WorkOrderPresenter
                 WorkOrder::STATUS_REOPENED,
             ], true)
             || (
-                $workOrder->status === WorkOrder::STATUS_COMPLETED
-                && $latestLog?->technical_review_status === RepairLog::REVIEW_REVISION_REQUESTED
+                $latestLog?->technical_review_status === RepairLog::REVIEW_REVISION_REQUESTED
+                && $workOrder->status === WorkOrder::STATUS_READY_FOR_VERIFICATION
             )
         );
 
@@ -182,11 +182,10 @@ class WorkOrderPresenter
                 && $workOrder->production_verification_status === WorkOrder::PRODUCTION_PENDING,
             'review_technical' => $isTechnicalManager
                 && $latestIsReviewable
-                && $latestLog?->technical_review_status === RepairLog::REVIEW_PENDING,
-            'close' => $isTechnicalManager && $workOrder->status === WorkOrder::STATUS_READY_FOR_CLOSURE,
+                && $latestLog?->technical_review_status === RepairLog::REVIEW_PENDING
+                && $workOrder->production_verification_status === WorkOrder::PRODUCTION_APPROVED,
             'reopen' => $isTechnicalManager && in_array($workOrder->status, [
                 WorkOrder::STATUS_COMPLETED,
-                WorkOrder::STATUS_READY_FOR_CLOSURE,
                 WorkOrder::STATUS_REJECTED,
             ], true),
             'assign' => $isTechnicalManager && in_array($workOrder->status, [
@@ -199,6 +198,9 @@ class WorkOrderPresenter
                 WorkOrder::STATUS_COMPLETED,
                 WorkOrder::STATUS_REJECTED,
             ], true),
+            'delete' => ($isTechnicalManager || (int) $workOrder->reported_by_user_id === (int) $user->id)
+                && $workOrder->status === WorkOrder::STATUS_PENDING
+                && $workOrder->assigned_tech_id === null,
             'feedback' => $isTechnician || $isTechnicalManager,
             'view_log_details' => $isTechnician || $isTechnicalManager,
         ];

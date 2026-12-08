@@ -27,6 +27,7 @@ class WorkOrderUpdatedBroadcast implements ShouldBroadcastNow
     public ?int $actorId;
     public ?string $actorName;
     public ?string $assetName;
+    public ?string $productionVerificationStatus;
 
     public function __construct(WorkOrder $workOrder, string $action, ?User $actor = null)
     {
@@ -43,6 +44,7 @@ class WorkOrderUpdatedBroadcast implements ShouldBroadcastNow
         $this->actorId = $actor ? (int) $actor->id : null;
         $this->actorName = $actor?->name;
         $this->assetName = $workOrder->assetItem?->name;
+        $this->productionVerificationStatus = $workOrder->production_verification_status;
     }
 
     /**
@@ -97,6 +99,7 @@ class WorkOrderUpdatedBroadcast implements ShouldBroadcastNow
             'actor_id' => $this->actorId,
             'actor_name' => $this->actorName,
             'asset_name' => $this->assetName,
+            'production_verification_status' => $this->productionVerificationStatus,
         ];
     }
 }
