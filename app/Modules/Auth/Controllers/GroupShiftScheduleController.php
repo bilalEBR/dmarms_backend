@@ -6,6 +6,7 @@ use App\Http\Controllers\Controller;
 use App\Modules\Auth\Models\GroupShiftSchedule;
 use App\Modules\Auth\Models\ShiftGroup;
 use App\Modules\Auth\Models\ShiftTemplate;
+use App\Modules\Auth\Services\GroupShiftPlanService;
 use Carbon\Carbon;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
@@ -189,6 +190,47 @@ class GroupShiftScheduleController extends Controller
                 ? 'Cleared group schedules.'
                 : ($isRestDay ? 'Scheduled Rest Day for groups.' : 'Assigned shift to groups.'),
             'affected_cells' => $affectedCount,
+        ]);
+    }
+
+    /**
+     * Plan weekly or monthly group schedules with optional automatic weekly rotation.
+     */
+    public function plan(Request $request, GroupShiftPlanService $planService): JsonResponse
+    {
+        $validated = $request->validate([
+            'start_date' => ['required', 'date_format:Y-m-d'],
+            'weeks' => ['required', 'integer', 'min:1', 'max:12'],
+            'auto_rotate' => ['sometimes', 'boolean'],
+            'preserve_existing' => ['sometimes', 'boolean'],
+            'rotation_order' => ['nullable', 'array'],
+            'rotation_order.*' => ['integer', 'exists:auth_shift_templates,id'],
+            'rest_weekdays' => ['nullable', 'array'],
+            'rest_weekdays.*' => ['integer', 'min:0', 'max:6'],
+            'assignments' => ['required', 'array', 'min:1'],
+            'assignments.*.shift_group_id' => ['required', 'integer', 'exists:auth_shift_groups,id'],
+            'assignments.*.shift_template_id' => ['required', 'integer', 'exists:auth_shift_templates,id'],
+            'week_overrides' => ['nullable', 'array'],
+            'week_overrides.*.week' => ['required', 'integer', 'min:1', 'max:12'],
+            'week_overrides.*.shift_group_id' => ['required', 'integer', 'exists:auth_shift_groups,id'],
+            'week_overrides.*.shift_template_id' => ['nullable', 'integer', 'exists:auth_shift_templates,id'],
+        ]);
+
+        $summary = $planService->applyPlan(
+            startDate: $validated['start_date'],
+            weeks: (int) $validated['weeks'],
+            rotationOrder: $validated['rotation_order'] ?? [],
+            assignments: $validated['assignments'],
+            autoRotate: (bool) ($validated['auto_rotate'] ?? false),
+            restWeekdays: $validated['rest_weekdays'] ?? [],
+            weekOverrides: $validated['week_overrides'] ?? [],
+            preserveExisting: (bool) ($validated['preserve_existing'] ?? true),
+        );
+
+        return response()->json([
+            'status' => 'success',
+            'message' => 'Scheduled ' . $summary['weeks'] . ' week(s) of group shifts.',
+            'data' => $summary,
         ]);
     }
 

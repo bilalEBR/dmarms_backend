@@ -38,6 +38,79 @@ class ShiftResolutionService
     }
 
     /**
+     * Resolve a user's effective daily shift schedule across [$from, $to] inclusive.
+     *
+     * @return list<array<string, mixed>>
+     */
+    public function resolveScheduleRange(User $user, CarbonInterface $from, CarbonInterface $to): array
+    {
+        $user->loadMissing(['shiftGroup', 'defaultShiftTemplate']);
+
+        $cursor = $from->copy()->startOfDay();
+        $end = $to->copy()->startOfDay();
+        $dates = [];
+
+        while ($cursor->lte($end)) {
+            $dates[] = $cursor->toDateString();
+            $cursor->addDay();
+        }
+
+        if ($dates === []) {
+            return [];
+        }
+
+        $overrides = $this->overrideMap([$user->id], $dates);
+        $groupOverrides = $user->shift_group_id ? $this->groupOverrideMap([$user->shift_group_id], $dates) : [];
+        $groupPayload = $user->shiftGroup ? [
+            'id' => $user->shiftGroup->id,
+            'name' => $user->shiftGroup->name,
+            'code' => $user->shiftGroup->code,
+            'color' => $user->shiftGroup->color,
+        ] : null;
+
+        $rows = [];
+        foreach ($dates as $date) {
+            $isRestDay = false;
+            $source = 'unassigned';
+            $shiftTemplate = null;
+
+            $overrideKey = $user->id . '|' . $date;
+            if (array_key_exists($overrideKey, $overrides)) {
+                $override = $overrides[$overrideKey];
+                $source = 'override';
+                $isRestDay = (bool) $override->is_rest_day;
+                $shiftTemplate = $isRestDay ? null : $override->shiftTemplate;
+            } elseif ($user->shift_group_id && array_key_exists($user->shift_group_id . '|' . $date, $groupOverrides)) {
+                $groupSchedule = $this->matchingGroupSchedule($groupOverrides[$user->shift_group_id . '|' . $date], null);
+                if ($groupSchedule) {
+                    $source = 'group';
+                    $isRestDay = (bool) $groupSchedule->is_rest_day;
+                    $shiftTemplate = $isRestDay ? null : $groupSchedule->shiftTemplate;
+                }
+            } elseif ($user->defaultShiftTemplate) {
+                $source = 'default';
+                $shiftTemplate = $user->defaultShiftTemplate;
+            }
+
+            $rows[] = [
+                'date' => $date,
+                'is_rest_day' => $isRestDay,
+                'source' => $source,
+                'shift_group' => $groupPayload,
+                'shift_template' => $shiftTemplate ? [
+                    'id' => $shiftTemplate->id,
+                    'shift_name' => $shiftTemplate->shift_name,
+                    'start_time' => $shiftTemplate->start_time,
+                    'end_time' => $shiftTemplate->end_time,
+                    'is_active' => (bool) $shiftTemplate->is_active,
+                ] : null,
+            ];
+        }
+
+        return $rows;
+    }
+
+    /**
      * Is the user on duty at this exact instant?
      * Handles overnight shifts crossing midnight in both directions.
      */

@@ -17,25 +17,36 @@ use Illuminate\Support\Facades\DB;
 class UserShiftScheduleController extends Controller
 {
     /**
-     * The authenticated user's own assignment for a single day. This is
-     * intentionally permission-free beyond auth:sanctum so every role can
-     * see their own shift without exposing the plant roster.
+     * The authenticated user's effective shift schedule for a day or date range.
+     * Intentionally permission-free beyond auth:sanctum so operational roles
+     * can see their own schedule without exposing the full plant roster.
      */
-    public function me(Request $request): JsonResponse
+    public function me(Request $request, ShiftResolutionService $resolver): JsonResponse
     {
         $validated = $request->validate([
             'work_date' => ['nullable', 'date'],
+            'start_date' => ['nullable', 'date'],
+            'end_date' => ['nullable', 'date', 'after_or_equal:start_date'],
         ]);
 
-        $workDate = $validated['work_date'] ?? Carbon::today()->toDateString();
+        if (! empty($validated['start_date']) || ! empty($validated['end_date'])) {
+            $from = Carbon::parse($validated['start_date'] ?? $validated['end_date'])->startOfDay();
+            $to = Carbon::parse($validated['end_date'] ?? $validated['start_date'])->startOfDay();
+            if ($from->diffInDays($to) > 45) {
+                $to = $from->copy()->addDays(45);
+            }
+        } elseif (! empty($validated['work_date'])) {
+            $from = Carbon::parse($validated['work_date'])->startOfDay();
+            $to = $from->copy();
+        } else {
+            $from = Carbon::today();
+            $to = $from->copy()->addDays(6);
+        }
 
-        $assignments = UserShiftSchedule::with('shiftTemplate')
-            ->where('user_id', $request->user()->id)
-            ->where('work_date', $workDate)
-            ->orderBy('id')
-            ->get();
-
-        return response()->json(['status' => 'success', 'data' => $assignments]);
+        return response()->json([
+            'status' => 'success',
+            'data' => $resolver->resolveScheduleRange($request->user(), $from, $to),
+        ]);
     }
 
     public function index(Request $request): JsonResponse

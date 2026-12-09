@@ -71,6 +71,8 @@ Route::middleware('auth:sanctum')->group(function () {
         ->middleware('permission:shifts.assign');
     Route::post('/group-shift-schedules/bulk', [GroupShiftScheduleController::class, 'bulk'])
         ->middleware('permission:shifts.assign');
+    Route::post('/group-shift-schedules/plan', [GroupShiftScheduleController::class, 'plan'])
+        ->middleware('permission:shifts.assign');
     Route::delete('/group-shift-schedules/{schedule}', [GroupShiftScheduleController::class, 'destroy'])
         ->middleware('permission:shifts.assign');
 
