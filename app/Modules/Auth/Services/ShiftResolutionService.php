@@ -32,7 +32,8 @@ class ShiftResolutionService
             $user,
             $at->toDateString(),
             $overrides,
-            $groupOverrides
+            $groupOverrides,
+            $at
         );
     }
 
@@ -48,7 +49,7 @@ class ShiftResolutionService
         $overrides = $this->overrideMap([$user->id], $dates);
         $groupOverrides = $user->shift_group_id ? $this->groupOverrideMap([$user->shift_group_id], $dates) : [];
 
-        return $this->evaluate($user, $at->format('H:i:s'), $date, $yesterday, $overrides, $groupOverrides);
+        return $this->evaluate($user, $at->format('H:i:s'), $date, $yesterday, $overrides, $groupOverrides, $at);
     }
 
     /**
@@ -82,7 +83,7 @@ class ShiftResolutionService
         $time = $at->format('H:i:s');
 
         return $users
-            ->filter(fn ($user) => $this->evaluate($user, $time, $date, $yesterday, $overrides, $groupOverrides))
+            ->filter(fn ($user) => $this->evaluate($user, $time, $date, $yesterday, $overrides, $groupOverrides, $at))
             ->pluck('id')
             ->values();
     }
@@ -111,11 +112,11 @@ class ShiftResolutionService
     }
 
     /**
-     * Group schedules for each "groupId|date" key.
+     * Group schedules for each "groupId|date" key (supports multiple mid-shift windows).
      *
      * @param  array<int>  $groupIds
      * @param  array<int, string>  $dates
-     * @return array<string, GroupShiftSchedule>
+     * @return array<string, Collection<int, GroupShiftSchedule>>
      */
     private function groupOverrideMap(array $groupIds, array $dates): array
     {
@@ -127,9 +128,7 @@ class ShiftResolutionService
             ->whereIn('shift_group_id', $groupIds)
             ->whereIn('schedule_date', $dates)
             ->get()
-            ->mapWithKeys(fn (GroupShiftSchedule $row) => [
-                $row->shift_group_id . '|' . (is_string($row->schedule_date) ? $row->schedule_date : $row->schedule_date->format('Y-m-d')) => $row,
-            ])
+            ->groupBy(fn (GroupShiftSchedule $row) => $row->shift_group_id . '|' . (is_string($row->schedule_date) ? $row->schedule_date : $row->schedule_date->format('Y-m-d')))
             ->all();
     }
 
@@ -138,10 +137,15 @@ class ShiftResolutionService
      * group schedule beats default baseline.
      *
      * @param  array<string, UserShiftSchedule>  $overrides
-     * @param  array<string, GroupShiftSchedule>  $groupOverrides
+     * @param  array<string, Collection<int, GroupShiftSchedule>>  $groupOverrides
      */
-    private function shiftRow(User $user, string $date, array $overrides, array $groupOverrides = []): ?ShiftTemplate
-    {
+    private function shiftRow(
+        User $user,
+        string $date,
+        array $overrides,
+        array $groupOverrides = [],
+        ?CarbonInterface $at = null,
+    ): ?ShiftTemplate {
         // 1. Individual worker override (highest priority)
         $key = $user->id . '|' . $date;
         if (array_key_exists($key, $overrides)) {
@@ -156,7 +160,12 @@ class ShiftResolutionService
         if ($user->shift_group_id) {
             $groupKey = $user->shift_group_id . '|' . $date;
             if (array_key_exists($groupKey, $groupOverrides)) {
-                $groupSchedule = $groupOverrides[$groupKey];
+                $rows = $groupOverrides[$groupKey];
+                $groupSchedule = $this->matchingGroupSchedule($rows, $at);
+
+                if (! $groupSchedule) {
+                    return null; // Group had a mid-shift window that already closed before `$at`
+                }
                 if ($groupSchedule->is_rest_day) {
                     return null; // Explicitly off-duty on group rotating rest day
                 }
@@ -169,18 +178,42 @@ class ShiftResolutionService
     }
 
     /**
-     * @param  array<string, UserShiftSchedule>  $overrides
-     * @param  array<string, GroupShiftSchedule>  $groupOverrides
+     * @param  Collection<int, GroupShiftSchedule>  $rows
      */
-    private function evaluate(User $user, string $time, string $date, string $yesterday, array $overrides, array $groupOverrides = []): bool
+    private function matchingGroupSchedule(Collection $rows, ?CarbonInterface $at): ?GroupShiftSchedule
     {
-        $current = $this->shiftRow($user, $date, $overrides, $groupOverrides);
+        if (! $at) {
+            return $rows->firstWhere('effective_to', null) ?? $rows->last();
+        }
+
+        return $rows->first(function (GroupShiftSchedule $row) use ($at): bool {
+            $afterStart = $row->effective_from === null || $at->gte($row->effective_from);
+            $beforeEnd = $row->effective_to === null || $at->lt($row->effective_to);
+
+            return $afterStart && $beforeEnd;
+        });
+    }
+
+    /**
+     * @param  array<string, UserShiftSchedule>  $overrides
+     * @param  array<string, Collection<int, GroupShiftSchedule>>  $groupOverrides
+     */
+    private function evaluate(
+        User $user,
+        string $time,
+        string $date,
+        string $yesterday,
+        array $overrides,
+        array $groupOverrides = [],
+        ?CarbonInterface $at = null,
+    ): bool {
+        $current = $this->shiftRow($user, $date, $overrides, $groupOverrides, $at);
         if ($current && $current->is_active && $this->coversSameDay($current, $time)) {
             return true;
         }
 
         // Morning tail of the previous date's overnight shift.
-        $previous = $this->shiftRow($user, $yesterday, $overrides, $groupOverrides);
+        $previous = $this->shiftRow($user, $yesterday, $overrides, $groupOverrides, $at);
         if ($previous && $previous->is_active && $this->isOvernight($previous) && $time <= $previous->end_time) {
             return true;
         }

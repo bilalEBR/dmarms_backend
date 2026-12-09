@@ -4,6 +4,7 @@ namespace App\Modules\Analytics\Services;
 
 use App\Modules\Asset\Models\AssetItem;
 use App\Modules\Auth\Models\User;
+use App\Modules\Auth\Services\PlantOperatingHoursService;
 use App\Modules\Maintenance\Models\DowntimeRecord;
 use Carbon\Carbon;
 use Carbon\CarbonInterface;
@@ -12,6 +13,10 @@ use Illuminate\Support\Collection;
 
 class DowntimeAnalyticsService
 {
+    public function __construct(
+        private readonly PlantOperatingHoursService $operatingHoursService,
+        private readonly AnalyticsThresholdService $thresholdService,
+    ) {}
     /**
      * Build Downtime Analysis: KPIs, Availability %, Pareto, Stacked Timeline,
      * Inter-Plant comparison, and paginated Live Breakdown Feed.
@@ -45,9 +50,24 @@ class DowntimeAnalyticsService
         $effectivePlantId = ($actor && $actor->plant_id) ? (int) $actor->plant_id : $plantId;
         $isCompanyScope = $effectivePlantId === null;
 
-        $assetCount = AssetItem::query()
+        $assetCountsByPlant = AssetItem::query()
             ->when($effectivePlantId, fn (Builder $q) => $q->where('plant_id', $effectivePlantId))
-            ->count();
+            ->selectRaw('plant_id, COUNT(*) as cnt')
+            ->groupBy('plant_id')
+            ->pluck('cnt', 'plant_id');
+
+        $assetCount = (int) $assetCountsByPlant->sum();
+        $plantIdsForHours = $effectivePlantId
+            ? [$effectivePlantId]
+            : $assetCountsByPlant->keys()->map(fn ($id) => (int) $id)->all();
+
+        $plantHours = $this->operatingHoursService->scheduledHoursByPlant(
+            $plantIdsForHours,
+            $currentStart,
+            $now,
+            $effectiveDays,
+        );
+        $hoursSource = $this->resolveSource($plantHours);
 
         $currentRecords = $this->recordsQuery($effectivePlantId, $currentStart, $now)
             ->with([
@@ -71,7 +91,14 @@ class DowntimeAnalyticsService
             );
         }
 
-        $scheduledHours = $assetCount > 0 ? $assetCount * $effectiveDays * 24 : $effectiveDays * 24;
+        if ($effectivePlantId && isset($plantHours[$effectivePlantId])) {
+            $scheduledHours = round((float) $plantHours[$effectivePlantId]['hours'], 1);
+        } elseif (! empty($plantHours)) {
+            $scheduledHours = round((float) collect($plantHours)->sum('hours'), 1);
+        } else {
+            $scheduledHours = $effectiveDays * 24;
+        }
+
         $availabilityPercent = $scheduledHours > 0
             ? round(max(0.0, (($scheduledHours - $currentStats['total_hours']) / $scheduledHours) * 100), 1)
             : 100.0;
@@ -92,6 +119,7 @@ class DowntimeAnalyticsService
             ->get();
 
         $liveFeed = $this->buildLiveFeed($openRecords, $now, $search, $priorityFilter, $page, $perPage);
+        $threshold = $this->thresholdService->forPlant($effectivePlantId);
 
         return [
             'plant_id' => $effectivePlantId,
@@ -101,6 +129,12 @@ class DowntimeAnalyticsService
             'granularity' => $resolvedGranularity,
             'asset_count' => $assetCount,
             'scheduled_hours' => $scheduledHours,
+            'operating_hours_source' => $hoursSource,
+            'rating' => $this->thresholdService->rateAvailability($availabilityPercent, $threshold),
+            'thresholds' => [
+                'healthy_percent' => $threshold['availability_healthy_percent'],
+                'moderate_percent' => $threshold['availability_moderate_percent'],
+            ],
             'total_downtime_hours' => $currentStats['total_hours'],
             'breakdown_hours' => $currentStats['breakdown_hours'],
             'utility_other_hours' => $currentStats['utility_other_hours'],
@@ -112,7 +146,7 @@ class DowntimeAnalyticsService
             'change_percent' => $changePercent,
             'pareto' => $this->buildPareto($currentRecords, $now),
             'timeline' => $this->buildTimeline($currentRecords, $currentStart, $now, $resolvedGranularity),
-            'by_plant' => $isCompanyScope ? $this->groupByPlant($currentRecords, $effectiveDays, $now) : [],
+            'by_plant' => $isCompanyScope ? $this->groupByPlant($currentRecords, $effectiveDays, $now, $plantHours) : [],
             'live_feed' => $liveFeed['rows'],
             'live_meta' => $liveFeed['meta'],
         ];
@@ -298,23 +332,34 @@ class DowntimeAnalyticsService
     }
 
     /**
+     * @param  array<int, array{hours: float, source: string}>  $plantHours
+     */
+    private function resolveSource(array $plantHours): string
+    {
+        $sources = array_unique(array_column($plantHours, 'source'));
+        if (in_array('shift_roster', $sources, true)) {
+            return 'shift_roster';
+        }
+        if (in_array('shift_templates', $sources, true)) {
+            return 'shift_templates';
+        }
+
+        return 'calendar_24h';
+    }
+
+    /**
      * @param  Collection<int, DowntimeRecord>  $records
+     * @param  array<int, array{hours: float, source: string}>  $plantHours
      * @return list<array<string, mixed>>
      */
-    private function groupByPlant(Collection $records, int $days, CarbonInterface $asOf): array
+    private function groupByPlant(Collection $records, int $days, CarbonInterface $asOf, array $plantHours = []): array
     {
-        $assetCounts = AssetItem::query()
-            ->selectRaw('plant_id, COUNT(*) as cnt')
-            ->groupBy('plant_id')
-            ->pluck('cnt', 'plant_id');
-
         return $records
             ->groupBy('plant_id')
-            ->map(function (Collection $group, $plantId) use ($assetCounts, $days, $asOf): array {
+            ->map(function (Collection $group, $plantId) use ($days, $asOf, $plantHours): array {
                 $plant = $group->first()?->plant;
                 $stats = $this->aggregateRecords($group, $asOf);
-                $assets = (int) ($assetCounts->get((int) $plantId) ?? 1);
-                $scheduled = max(1, $assets * $days * 24);
+                $scheduled = max(1.0, (float) ($plantHours[(int) $plantId]['hours'] ?? ($days * 24)));
                 $availability = round(max(0.0, (($scheduled - $stats['total_hours']) / $scheduled) * 100), 1);
 
                 return [

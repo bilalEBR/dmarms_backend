@@ -140,33 +140,50 @@ class SubscriptionQuotaService
         }
     }
 
-    public function getUsageSummary(Tenant $tenant): array
+    public function getUsageSummary(Tenant $tenant, ?int $plantId = null): array
     {
         $subscription = $tenant->subscription ?? $this->getSubscription($tenant->id);
 
-        $plants = Plant::withoutGlobalScopes()
+        $plantsQuery = Plant::withoutGlobalScopes()
             ->where('tenant_id', $tenant->id)
-            ->orderBy('plant_name')
-            ->get(['id', 'plant_name', 'code', 'is_active']);
+            ->orderBy('plant_name');
 
-        $staffByPlant = User::withoutGlobalScopes()
+        if ($plantId !== null) {
+            $plantsQuery->where('id', $plantId);
+        }
+
+        $plants = $plantsQuery->get(['id', 'plant_name', 'code', 'is_active']);
+
+        $staffQuery = User::withoutGlobalScopes()
             ->where('tenant_id', $tenant->id)
             ->whereNotNull('plant_id')
-            ->whereDoesntHave('roles', fn ($q) => $q->where('name', 'Super Admin'))
+            ->whereDoesntHave('roles', fn ($q) => $q->where('name', 'Super Admin'));
+        if ($plantId !== null) {
+            $staffQuery->where('plant_id', $plantId);
+        }
+        $staffByPlant = $staffQuery
             ->select('plant_id', DB::raw('COUNT(*) as total'))
             ->groupBy('plant_id')
             ->pluck('total', 'plant_id');
 
-        $assetsByPlant = AssetItem::withoutGlobalScopes()
+        $assetsQuery = AssetItem::withoutGlobalScopes()
             ->where('tenant_id', $tenant->id)
-            ->whereNotNull('plant_id')
+            ->whereNotNull('plant_id');
+        if ($plantId !== null) {
+            $assetsQuery->where('plant_id', $plantId);
+        }
+        $assetsByPlant = $assetsQuery
             ->select('plant_id', DB::raw('COUNT(*) as total'))
             ->groupBy('plant_id')
             ->pluck('total', 'plant_id');
 
-        $partsByPlant = SparePart::withoutGlobalScopes()
+        $partsQuery = SparePart::withoutGlobalScopes()
             ->where('tenant_id', $tenant->id)
-            ->whereNotNull('plant_id')
+            ->whereNotNull('plant_id');
+        if ($plantId !== null) {
+            $partsQuery->where('plant_id', $plantId);
+        }
+        $partsByPlant = $partsQuery
             ->select('plant_id', DB::raw('COUNT(*) as total'))
             ->groupBy('plant_id')
             ->pluck('total', 'plant_id');

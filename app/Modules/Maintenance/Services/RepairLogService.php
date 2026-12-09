@@ -46,12 +46,11 @@ class RepairLogService
                 WorkOrder::STATUS_REOPENED,
             ], true);
 
-            // Post-close revisions are allowed only when the TM explicitly
-            // requested a revision. Closure and MTTR stay untouched.
-            $postCloseRevision = $workOrder->status === WorkOrder::STATUS_COMPLETED && $revisionRequested;
+            $revisionSubmission = $revisionRequested
+                && $workOrder->status === WorkOrder::STATUS_READY_FOR_VERIFICATION;
 
-            if (! $allowedStatus && ! $postCloseRevision) {
-                $this->fail('A repair log can only be submitted while the work order is in progress or reopened.');
+            if (! $allowedStatus && ! $revisionSubmission) {
+                $this->fail('A repair log can only be submitted while the work order is in progress, handed over, reopened, or awaiting a requested revision.');
             }
 
             if ($latest && ! $latest->superseded_at) {
@@ -78,6 +77,7 @@ class RepairLogService
 
             $now = Carbon::now();
             $photoPaths = $this->normalisePaths($data['photos'] ?? []);
+            $alreadyProductionApproved = $workOrder->production_verification_status === WorkOrder::PRODUCTION_APPROVED;
 
             $log = RepairLog::create([
                 'tenant_id' => $workOrder->tenant_id,
@@ -90,7 +90,7 @@ class RepairLogService
                 'labor_hours' => $data['labor_hours'] ?? 0,
                 'photo_path' => $photoPaths[0] ?? null,
                 'technical_manager_approved' => false,
-                'operator_verified' => false,
+                'operator_verified' => $alreadyProductionApproved,
                 'technical_review_status' => RepairLog::REVIEW_PENDING,
                 'submitted_at' => $now,
             ]);
@@ -123,11 +123,17 @@ class RepairLogService
             if ($workOrder->status !== WorkOrder::STATUS_COMPLETED) {
                 $workOrder->update([
                     'status' => WorkOrder::STATUS_READY_FOR_VERIFICATION,
-                    'handover_at' => $now,
+                    'handover_at' => $workOrder->handover_at ?? $now,
                     'ready_for_verification_at' => $now,
-                    'production_verification_status' => WorkOrder::PRODUCTION_PENDING,
-                    'production_verified_at' => null,
-                    'production_verified_by' => null,
+                    'production_verification_status' => $alreadyProductionApproved
+                        ? WorkOrder::PRODUCTION_APPROVED
+                        : WorkOrder::PRODUCTION_PENDING,
+                    'production_verified_at' => $alreadyProductionApproved
+                        ? $workOrder->production_verified_at
+                        : null,
+                    'production_verified_by' => $alreadyProductionApproved
+                        ? $workOrder->production_verified_by
+                        : null,
                     'production_rejection_reason' => null,
                 ]);
             }
@@ -159,6 +165,12 @@ class RepairLogService
             $this->fail('Only a pending repair log can be approved.');
         }
 
+        $workOrder = $log->workOrder;
+
+        if ($workOrder->production_verification_status !== WorkOrder::PRODUCTION_APPROVED) {
+            $this->fail('Operator production release must be approved before technical review approval.');
+        }
+
         $now = Carbon::now();
         $log->update([
             'technical_review_status' => RepairLog::REVIEW_APPROVED,
@@ -174,11 +186,11 @@ class RepairLogService
             WorkOrder::STATUS_COMPLETED,
             WorkOrder::STATUS_REJECTED,
         ], true)) {
-            if ($workOrder->production_verification_status !== WorkOrder::PRODUCTION_APPROVED) {
+            if ($workOrder->production_verification_status === WorkOrder::PRODUCTION_PENDING) {
                 $workOrder->update(['status' => WorkOrder::STATUS_READY_FOR_VERIFICATION]);
             }
 
-            $this->workflow->softCloseIfReady($workOrder);
+            $this->workflow->softCloseIfReady($workOrder, $actor);
         }
 
         $this->feedback($log, $actor, 'Technical Review Gate approved.', null, true);
@@ -192,6 +204,12 @@ class RepairLogService
     {
         $this->assertReviewable($log);
 
+        $workOrder = $log->workOrder;
+
+        if ($workOrder->status === WorkOrder::STATUS_COMPLETED) {
+            $this->fail('A completed work order cannot be revised.');
+        }
+
         $now = Carbon::now();
         $log->update([
             'technical_review_status' => RepairLog::REVIEW_REVISION_REQUESTED,
@@ -202,22 +220,6 @@ class RepairLogService
         ]);
 
         $workOrder = $log->workOrder;
-
-        // A revision request after hard close is a log-only correction. It
-        // must not reopen the work order or alter its frozen MTTR.
-        if ($workOrder->status !== WorkOrder::STATUS_COMPLETED) {
-            $workOrder->update([
-                'status' => WorkOrder::STATUS_REOPENED,
-                'production_verification_status' => WorkOrder::PRODUCTION_PENDING,
-                'production_verified_at' => null,
-                'production_verified_by' => null,
-                'production_rejection_reason' => null,
-            ]);
-
-            // If production had already released the machine, the asset must
-            // go back down for the requested rework.
-            $this->workflow->resumeDowntime($workOrder, $now);
-        }
 
         $this->feedback($log, $actor, 'Revision requested: ' . $reason, null, true);
 
@@ -298,6 +300,13 @@ class RepairLogService
             'message' => $message,
             'is_system' => $isSystem,
         ]);
+
+        if (! $isSystem) {
+            $log->loadMissing('workOrder');
+            if ($log->workOrder) {
+                WorkOrderUpdatedBroadcast::dispatchSafely($log->workOrder, 'feedback_added', $actor);
+            }
+        }
 
         return $feedback->load('author');
     }

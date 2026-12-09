@@ -178,11 +178,8 @@ class TenantSubscriptionController extends Controller
     public function myUsage(Request $request): JsonResponse
     {
         $user = $request->user();
-        $tenantId = $user?->tenant_id;
-
-        if (! $tenantId && app()->bound(DataScope::class)) {
-            $tenantId = app(DataScope::class)->tenantId;
-        }
+        $scope = app()->bound(DataScope::class) ? app(DataScope::class) : null;
+        $tenantId = $user?->tenant_id ?? $scope?->tenantId;
 
         if (! $tenantId) {
             return response()->json([
@@ -192,10 +189,13 @@ class TenantSubscriptionController extends Controller
         }
 
         $tenant = Tenant::with('subscription')->findOrFail($tenantId);
+        $plantId = ($scope && $scope->isPlant() && $scope->plantId)
+            ? (int) $scope->plantId
+            : null;
 
         return response()->json([
             'status' => 'success',
-            'data' => $this->quotaService->getUsageSummary($tenant),
+            'data' => $this->quotaService->getUsageSummary($tenant, $plantId),
         ]);
     }
 }

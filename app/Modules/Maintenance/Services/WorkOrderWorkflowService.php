@@ -21,6 +21,21 @@ class WorkOrderWorkflowService
     public function create(array $attributes, AssetItem $asset, bool $requiresDowntime): WorkOrder
     {
         return DB::transaction(function () use ($attributes, $asset, $requiresDowntime) {
+            $isPreventive = ($attributes['type'] ?? null) === 'Preventive_Scheduled'
+                || ($attributes['source'] ?? null) === WorkOrder::SOURCE_PM;
+
+            if ($requiresDowntime && ! $isPreventive) {
+                $existingOpen = $this->blockingBreakdownWorkOrdersQuery($asset->id)
+                    ->lockForUpdate()
+                    ->first();
+
+                if ($existingOpen) {
+                    $this->fail(
+                        "Machine {$asset->name} already has an active breakdown work order ({$existingOpen->work_order_number})."
+                    );
+                }
+            }
+
             $now = Carbon::now();
 
             $workOrder = WorkOrder::create([
@@ -168,21 +183,23 @@ class WorkOrderWorkflowService
             'handover_notes' => $notes,
         ]);
 
-        return $workOrder->fresh();
+        $fresh = $workOrder->fresh();
+        WorkOrderUpdatedBroadcast::dispatchSafely($fresh, 'handed_over', $actor);
+
+        return $fresh;
     }
 
     public function productionApprove(WorkOrder $workOrder, User $actor): WorkOrder
     {
-        if ($workOrder->status !== WorkOrder::STATUS_READY_FOR_VERIFICATION) {
+        if (! in_array($workOrder->status, [
+            WorkOrder::STATUS_HANDOVER,
+            WorkOrder::STATUS_READY_FOR_VERIFICATION,
+        ], true)) {
             $this->fail('The work order is not waiting for production verification.');
         }
 
         if ($workOrder->production_verification_status === WorkOrder::PRODUCTION_APPROVED) {
             $this->fail('The Production Release Gate has already been approved.');
-        }
-
-        if (! $workOrder->repairLog()->exists()) {
-            $this->fail('No repair log is available for production verification.');
         }
 
         $now = Carbon::now();
@@ -200,7 +217,7 @@ class WorkOrderWorkflowService
             // this branch, so a closed work order's MTTR stays frozen.
             $this->endDowntime($workOrder, $now, true);
             $this->releaseAssetIfIdle($workOrder);
-            $this->softCloseIfReady($workOrder);
+            $this->softCloseIfReady($workOrder, $actor);
         }
 
         $fresh = $workOrder->fresh();
@@ -211,7 +228,10 @@ class WorkOrderWorkflowService
 
     public function productionReject(WorkOrder $workOrder, User $actor, string $reason): WorkOrder
     {
-        if ($workOrder->status !== WorkOrder::STATUS_READY_FOR_VERIFICATION) {
+        if (! in_array($workOrder->status, [
+            WorkOrder::STATUS_HANDOVER,
+            WorkOrder::STATUS_READY_FOR_VERIFICATION,
+        ], true)) {
             $this->fail('The work order is not waiting for production verification.');
         }
 
@@ -237,7 +257,7 @@ class WorkOrderWorkflowService
         return $fresh;
     }
 
-    public function softCloseIfReady(WorkOrder $workOrder): void
+    public function softCloseIfReady(WorkOrder $workOrder, ?User $actor = null): void
     {
         $workOrder->refresh();
 
@@ -255,58 +275,28 @@ class WorkOrderWorkflowService
             && $log->technical_review_status === RepairLog::REVIEW_APPROVED
             && $workOrder->production_verification_status === WorkOrder::PRODUCTION_APPROVED
         ) {
+            $now = Carbon::now();
+            $this->endDowntime($workOrder, $now, false);
+
             $workOrder->update([
-                'status' => WorkOrder::STATUS_READY_FOR_CLOSURE,
-                'soft_closed_at' => $workOrder->soft_closed_at ?? Carbon::now(),
-                'mttr_minutes' => $workOrder->mttr_minutes ?? $this->calculateMttr($workOrder),
+                'status' => WorkOrder::STATUS_COMPLETED,
+                'soft_closed_at' => $workOrder->soft_closed_at ?? $now,
+                'closed_at' => $workOrder->closed_at ?? $now,
+                'closed_by' => $workOrder->closed_by ?? $actor?->id ?? $log->technical_reviewed_by,
+                'mttr_minutes' => $workOrder->mttr_minutes ?? $this->calculateMttr($workOrder->fresh()),
             ]);
+
+            $this->releaseAssetIfIdle($workOrder);
         }
-    }
-
-    public function hardClose(WorkOrder $workOrder, User $actor): WorkOrder
-    {
-        if ($workOrder->status === WorkOrder::STATUS_COMPLETED) {
-            return $workOrder;
-        }
-
-        if ($workOrder->status === WorkOrder::STATUS_REJECTED) {
-            $this->fail('A rejected work order cannot be closed.');
-        }
-
-        $log = $workOrder->repairLog()->first();
-
-        if (
-            ! $log
-            || $log->technical_review_status !== RepairLog::REVIEW_APPROVED
-            || $workOrder->production_verification_status !== WorkOrder::PRODUCTION_APPROVED
-        ) {
-            $this->fail('Both the Technical Review and Production Release gates must pass before closure.');
-        }
-
-        $now = Carbon::now();
-        $this->endDowntime($workOrder, $now, false);
-
-        $workOrder->update([
-            'status' => WorkOrder::STATUS_COMPLETED,
-            'soft_closed_at' => $workOrder->soft_closed_at ?? $now,
-            'closed_at' => $now,
-            'closed_by' => $actor->id,
-            'mttr_minutes' => $workOrder->mttr_minutes ?? $this->calculateMttr($workOrder->fresh()),
-        ]);
-
-        $this->releaseAssetIfIdle($workOrder);
-
-        return $workOrder->fresh();
     }
 
     public function reopen(WorkOrder $workOrder, User $actor, string $reason): WorkOrder
     {
         if (! in_array($workOrder->status, [
             WorkOrder::STATUS_COMPLETED,
-            WorkOrder::STATUS_READY_FOR_CLOSURE,
             WorkOrder::STATUS_REJECTED,
         ], true)) {
-            $this->fail('Only a closed, ready-for-closure, or rejected work order can be reopened.');
+            $this->fail('Only a closed or rejected work order can be reopened.');
         }
 
         return DB::transaction(function () use ($workOrder, $reason) {
@@ -419,6 +409,32 @@ class WorkOrderWorkflowService
         return $workOrder->fresh();
     }
 
+    public function deleteUnassigned(WorkOrder $workOrder, User $actor): void
+    {
+        if (
+            $workOrder->status !== WorkOrder::STATUS_PENDING
+            || $workOrder->assigned_tech_id !== null
+        ) {
+            $this->fail('Only pending unassigned work orders can be deleted.');
+        }
+
+        if ($workOrder->repairLogs()->exists() || $workOrder->usedSpareParts()->exists()) {
+            $this->fail('This work order already has repair activity and cannot be deleted.');
+        }
+
+        DB::transaction(function () use ($workOrder, $actor): void {
+            $workOrder->loadMissing('assetItem:id,name');
+            $snapshot = clone $workOrder;
+
+            $workOrder->downtimeRecord()->delete();
+            $workOrder->photos()->delete();
+            $workOrder->delete();
+
+            $this->releaseAssetIfIdle($snapshot);
+            WorkOrderUpdatedBroadcast::dispatchSafely($snapshot, 'deleted', $actor);
+        });
+    }
+
     public function endDowntime(WorkOrder $workOrder, Carbon $at, bool $force = false): void
     {
         if (! $workOrder->requires_downtime) {
@@ -453,11 +469,38 @@ class WorkOrderWorkflowService
             ->where('id', '!=', $workOrder->id)
             ->whereIn('status', WorkOrder::OPEN_STATUSES)
             ->where('requires_downtime', true)
+            ->where(function ($query) {
+                $query->whereNull('production_verification_status')
+                    ->orWhere('production_verification_status', '!=', WorkOrder::PRODUCTION_APPROVED);
+            })
             ->exists();
 
         if (! $otherOpen) {
             AssetItem::whereKey($workOrder->asset_item_id)->update(['status' => 'Operating']);
         }
+    }
+
+    /**
+     * Query open corrective (non-preventive) downtime work orders that have not
+     * yet passed the Production Release Gate.
+     */
+    private function blockingBreakdownWorkOrdersQuery(int $assetId)
+    {
+        return WorkOrder::where('asset_item_id', $assetId)
+            ->whereIn('status', WorkOrder::OPEN_STATUSES)
+            ->where('requires_downtime', true)
+            ->where(function ($query) {
+                $query->whereNull('type')
+                    ->orWhere('type', '!=', 'Preventive_Scheduled');
+            })
+            ->where(function ($query) {
+                $query->whereNull('source')
+                    ->orWhere('source', '!=', WorkOrder::SOURCE_PM);
+            })
+            ->where(function ($query) {
+                $query->whereNull('production_verification_status')
+                    ->orWhere('production_verification_status', '!=', WorkOrder::PRODUCTION_APPROVED);
+            });
     }
 
     public function calculateMttr(WorkOrder $workOrder): ?int

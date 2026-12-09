@@ -4,6 +4,7 @@ namespace App\Modules\Analytics\Services;
 
 use App\Modules\Asset\Models\AssetItem;
 use App\Modules\Auth\Models\User;
+use App\Modules\Auth\Services\PlantOperatingHoursService;
 use App\Modules\Maintenance\Models\WorkOrder;
 use Carbon\Carbon;
 use Carbon\CarbonInterface;
@@ -12,6 +13,10 @@ use Illuminate\Support\Collection;
 
 class MtbfAnalyticsService
 {
+    public function __construct(
+        private readonly PlantOperatingHoursService $operatingHoursService,
+        private readonly AnalyticsThresholdService $thresholdService,
+    ) {}
     /**
      * Build MTBF summary, asset/category/plant breakdowns, and trend data.
      * Formula: (Total Operating Hours - Unplanned Downtime Hours) / Number of Breakdowns
@@ -60,8 +65,26 @@ class MtbfAnalyticsService
             ->with(['downtimeRecord:id,work_order_id,total_downtime_minutes,started_at,ended_at'])
             ->get();
 
-        $currentStats = $this->computeMtbf($assets->count(), $effectiveDays, $currentBreakdowns, $now);
-        $previousStats = $this->computeMtbf($assets->count(), $effectiveDays, $previousBreakdowns, $currentStart);
+        $plantIds = $assets->pluck('plant_id')->filter()->unique()->values()->all();
+        $currentPlantHours = $this->operatingHoursService->scheduledHoursByPlant(
+            $plantIds,
+            $currentStart,
+            $now,
+            $effectiveDays,
+        );
+        $previousPlantHours = $this->operatingHoursService->scheduledHoursByPlant(
+            $plantIds,
+            $previousStart,
+            $currentStart,
+            $effectiveDays,
+        );
+
+        $totalScheduledHours = $this->sumScheduledHoursByPlant($assets, $currentPlantHours);
+        $previousScheduledHours = $this->sumScheduledHoursByPlant($assets, $previousPlantHours);
+        $hoursSource = $this->resolveSource($currentPlantHours);
+
+        $currentStats = $this->computeMtbfWithScheduled($totalScheduledHours, $currentBreakdowns, $now);
+        $previousStats = $this->computeMtbfWithScheduled($previousScheduledHours, $previousBreakdowns, $currentStart);
 
         $changePercent = null;
         if ($currentStats['failure_count'] > 0 && $previousStats['failure_count'] > 0 && $previousStats['mtbf_hours'] > 0) {
@@ -75,6 +98,7 @@ class MtbfAnalyticsService
         $assetTable = $this->buildAssetTable(
             $assets,
             $currentBreakdowns,
+            $currentPlantHours,
             $effectiveDays,
             $now,
             $search,
@@ -82,6 +106,9 @@ class MtbfAnalyticsService
             $page,
             $perPage,
         );
+
+        $threshold = $this->thresholdService->forPlant($effectivePlantId);
+        $scaledThresholds = $this->thresholdService->scaleMtbfThresholds($threshold, $totalScheduledHours);
 
         return [
             'asset_id' => $assetId,
@@ -94,20 +121,61 @@ class MtbfAnalyticsService
             'asset_count' => $assets->count(),
             'total_unplanned_failures' => $currentStats['failure_count'],
             'failure_count' => $currentStats['failure_count'],
+            'scheduled_operating_hours' => round($totalScheduledHours, 1),
+            'operating_hours_source' => $hoursSource,
             'operating_hours' => $currentStats['operating_hours'],
             'downtime_hours' => $currentStats['downtime_hours'],
             'mtbf_hours' => $currentStats['mtbf_hours'],
             'previous_mtbf_hours' => $previousStats['failure_count'] > 0 ? $previousStats['mtbf_hours'] : null,
             'change_percent' => $changePercent,
-            'reliability_rating' => $this->ratingFor($currentStats['mtbf_hours']),
+            'reliability_rating' => $this->thresholdService->rateMtbf($currentStats['mtbf_hours'], $scaledThresholds),
+            'thresholds' => $scaledThresholds,
             'has_failures' => $currentStats['failure_count'] > 0,
-            'least_reliable_assets' => $this->leastReliableAssets($assets, $currentBreakdowns, $effectiveDays, $now),
-            'by_category' => $this->groupByCategory($assets, $currentBreakdowns, $effectiveDays, $now),
-            'by_plant' => $isCompanyScope ? $this->groupByPlant($assets, $currentBreakdowns, $effectiveDays, $now) : [],
-            'trend' => $this->buildTrend($assets->count(), $currentBreakdowns, $currentStart, $now, $resolvedGranularity),
+            'least_reliable_assets' => $this->leastReliableAssets($assets, $currentBreakdowns, $currentPlantHours, $effectiveDays, $now),
+            'by_category' => $this->groupByCategory($assets, $currentBreakdowns, $currentPlantHours, $effectiveDays, $now),
+            'by_plant' => $isCompanyScope ? $this->groupByPlant($assets, $currentBreakdowns, $currentPlantHours, $effectiveDays, $now) : [],
+            'trend' => $this->buildTrend($assets, $currentBreakdowns, $currentStart, $now, $resolvedGranularity),
             'table_rows' => $assetTable['rows'],
             'table_meta' => $assetTable['meta'],
         ];
+    }
+
+    /**
+     * Sum scheduled plant operating hours once per distinct plant (not multiplied by asset count).
+     *
+     * @param  Collection<int, AssetItem>  $assets
+     * @param  array<int, array{hours: float, source: string}>  $plantHours
+     */
+    private function sumScheduledHoursByPlant(Collection $assets, array $plantHours): float
+    {
+        $plantIds = $assets->pluck('plant_id')->filter()->unique();
+
+        if ($plantIds->isEmpty()) {
+            return round((float) collect($plantHours)->sum('hours'), 1);
+        }
+
+        return round(
+            (float) $plantIds->sum(
+                fn ($plantId) => (float) ($plantHours[(int) $plantId]['hours'] ?? 0)
+            ),
+            1,
+        );
+    }
+
+    /**
+     * @param  array<int, array{hours: float, source: string}>  $plantHours
+     */
+    private function resolveSource(array $plantHours): string
+    {
+        $sources = array_unique(array_column($plantHours, 'source'));
+        if (in_array('shift_roster', $sources, true)) {
+            return 'shift_roster';
+        }
+        if (in_array('shift_templates', $sources, true)) {
+            return 'shift_templates';
+        }
+
+        return 'calendar_24h';
     }
 
     /**
@@ -118,6 +186,7 @@ class MtbfAnalyticsService
     private function buildAssetTable(
         Collection $assets,
         Collection $breakdowns,
+        array $plantHours,
         int $days,
         CarbonInterface $asOf,
         ?string $search,
@@ -128,15 +197,18 @@ class MtbfAnalyticsService
         $byAsset = $breakdowns->groupBy('asset_item_id');
 
         $allRows = $assets
-            ->map(function (AssetItem $asset) use ($byAsset, $days, $asOf): array {
+            ->map(function (AssetItem $asset) use ($byAsset, $plantHours, $days, $asOf): array {
                 $assetBreakdowns = $byAsset->get($asset->id, collect());
-                $stats = $this->computeMtbf(1, $days, $assetBreakdowns, $asOf);
+                $scheduled = (float) ($plantHours[(int) $asset->plant_id]['hours'] ?? ($days * 24));
+                $stats = $this->computeMtbfWithScheduled($scheduled, $assetBreakdowns, $asOf);
+                $plantThreshold = $this->thresholdService->forPlant((int) $asset->plant_id);
+                $scaled = $this->thresholdService->scaleMtbfThresholds($plantThreshold, $scheduled);
 
                 return [
                     'asset_id' => $asset->id,
                     'name' => $asset->name,
                     'serial_number' => $asset->serial_number,
-                    'reliability_rating' => $this->ratingFor($stats['mtbf_hours']),
+                    'reliability_rating' => $this->thresholdService->rateMtbf($stats['mtbf_hours'], $scaled),
                     ...$stats,
                 ];
             })
@@ -232,10 +304,21 @@ class MtbfAnalyticsService
         Collection $breakdowns,
         CarbonInterface $asOf,
     ): array {
-        $totalPeriodHours = max(0, $assetCount) * $days * 24;
+        return $this->computeMtbfWithScheduled(max(0, $assetCount) * $days * 24, $breakdowns, $asOf);
+    }
+
+    /**
+     * @param  Collection<int, WorkOrder>  $breakdowns
+     * @return array{failure_count: int, downtime_hours: float, operating_hours: float, mtbf_hours: float}
+     */
+    private function computeMtbfWithScheduled(
+        float $totalScheduledHours,
+        Collection $breakdowns,
+        CarbonInterface $asOf,
+    ): array {
         $downtimeMinutes = (int) $breakdowns->sum(fn (WorkOrder $order) => $this->downtimeMinutes($order, $asOf));
         $downtimeHours = round($downtimeMinutes / 60, 2);
-        $operatingHours = max(0.0, round($totalPeriodHours - $downtimeHours, 1));
+        $operatingHours = max(0.0, round($totalScheduledHours - $downtimeHours, 1));
         $failureCount = $breakdowns->count();
 
         $mtbfHours = $failureCount > 0
@@ -270,6 +353,7 @@ class MtbfAnalyticsService
     private function leastReliableAssets(
         Collection $assets,
         Collection $breakdowns,
+        array $plantHours,
         int $days,
         CarbonInterface $asOf,
     ): array {
@@ -277,15 +361,18 @@ class MtbfAnalyticsService
 
         return $assets
             ->filter(fn (AssetItem $asset) => $byAsset->has($asset->id))
-            ->map(function (AssetItem $asset) use ($byAsset, $days, $asOf): array {
+            ->map(function (AssetItem $asset) use ($byAsset, $plantHours, $days, $asOf): array {
                 $assetBreakdowns = $byAsset->get($asset->id, collect());
-                $stats = $this->computeMtbf(1, $days, $assetBreakdowns, $asOf);
+                $scheduled = (float) ($plantHours[(int) $asset->plant_id]['hours'] ?? ($days * 24));
+                $stats = $this->computeMtbfWithScheduled($scheduled, $assetBreakdowns, $asOf);
+                $plantThreshold = $this->thresholdService->forPlant((int) $asset->plant_id);
+                $scaled = $this->thresholdService->scaleMtbfThresholds($plantThreshold, $scheduled);
 
                 return [
                     'asset_id' => $asset->id,
                     'name' => $asset->name,
                     'serial_number' => $asset->serial_number,
-                    'reliability_rating' => $this->ratingFor($stats['mtbf_hours']),
+                    'reliability_rating' => $this->thresholdService->rateMtbf($stats['mtbf_hours'], $scaled),
                     ...$stats,
                 ];
             })
@@ -298,11 +385,13 @@ class MtbfAnalyticsService
     /**
      * @param  Collection<int, AssetItem>  $assets
      * @param  Collection<int, WorkOrder>  $breakdowns
+     * @param  array<int, array{hours: float, source: string}>  $plantHours
      * @return list<array<string, mixed>>
      */
     private function groupByCategory(
         Collection $assets,
         Collection $breakdowns,
+        array $plantHours,
         int $days,
         CarbonInterface $asOf,
     ): array {
@@ -310,18 +399,63 @@ class MtbfAnalyticsService
 
         return $assets
             ->groupBy(fn (AssetItem $asset) => $asset->asset_category_id ?? 'uncategorized')
-            ->map(function (Collection $categoryAssets, $key) use ($breakdowns, $assetCategoryMap, $days, $asOf): array {
+            ->map(function (Collection $categoryAssets, $key) use ($breakdowns, $assetCategoryMap, $plantHours, $days, $asOf): array {
                 $category = $categoryAssets->first()?->category;
                 $catBreakdowns = $breakdowns->filter(
                     fn (WorkOrder $order) => ($assetCategoryMap->get($order->asset_item_id) ?? 'uncategorized') === $key
                 );
-                $stats = $this->computeMtbf($categoryAssets->count(), $days, $catBreakdowns, $asOf);
+                $scheduled = (float) $categoryAssets
+                    ->pluck('plant_id')
+                    ->filter()
+                    ->unique()
+                    ->sum(fn ($plantId) => (float) ($plantHours[(int) $plantId]['hours'] ?? ($days * 24)));
+                $stats = $this->computeMtbfWithScheduled($scheduled, $catBreakdowns, $asOf);
+                $firstPlantId = $categoryAssets->pluck('plant_id')->filter()->first();
+                $catThreshold = $this->thresholdService->forPlant($firstPlantId ? (int) $firstPlantId : null);
+                $scaled = $this->thresholdService->scaleMtbfThresholds($catThreshold, $scheduled);
 
                 return [
                     'category_id' => $key === 'uncategorized' ? null : (int) $key,
                     'name' => $category?->name ?? 'Uncategorized',
                     'asset_count' => $categoryAssets->count(),
-                    'reliability_rating' => $this->ratingFor($stats['mtbf_hours']),
+                    'reliability_rating' => $this->thresholdService->rateMtbf($stats['mtbf_hours'], $scaled),
+                    ...$stats,
+                ];
+            })
+            ->sortBy('mtbf_hours')
+            ->values()
+            ->all();
+    }
+
+    /**
+     * @param  Collection<int, AssetItem>  $assets
+     * @param  Collection<int, WorkOrder>  $breakdowns
+     * @param  array<int, array{hours: float, source: string}>  $plantHours
+     * @return list<array<string, mixed>>
+     */
+    private function groupByPlant(
+        Collection $assets,
+        Collection $breakdowns,
+        array $plantHours,
+        int $days,
+        CarbonInterface $asOf,
+    ): array {
+        return $assets
+            ->groupBy('plant_id')
+            ->map(function (Collection $plantAssets, $plantId) use ($breakdowns, $plantHours, $days, $asOf): array {
+                $plant = $plantAssets->first()?->plant;
+                $plantBreakdowns = $breakdowns->where('plant_id', (int) $plantId);
+                $plantHoursTotal = (float) ($plantHours[(int) $plantId]['hours'] ?? ($days * 24));
+                $stats = $this->computeMtbfWithScheduled($plantHoursTotal, $plantBreakdowns, $asOf);
+                $plantThreshold = $this->thresholdService->forPlant((int) $plantId);
+                $scaled = $this->thresholdService->scaleMtbfThresholds($plantThreshold, $plantHoursTotal);
+
+                return [
+                    'plant_id' => (int) $plantId,
+                    'name' => $plant?->plant_name ?? "Plant #{$plantId}",
+                    'code' => $plant?->code,
+                    'asset_count' => $plantAssets->count(),
+                    'reliability_rating' => $this->thresholdService->rateMtbf($stats['mtbf_hours'], $scaled),
                     ...$stats,
                 ];
             })
@@ -335,39 +469,8 @@ class MtbfAnalyticsService
      * @param  Collection<int, WorkOrder>  $breakdowns
      * @return list<array<string, mixed>>
      */
-    private function groupByPlant(
-        Collection $assets,
-        Collection $breakdowns,
-        int $days,
-        CarbonInterface $asOf,
-    ): array {
-        return $assets
-            ->groupBy('plant_id')
-            ->map(function (Collection $plantAssets, $plantId) use ($breakdowns, $days, $asOf): array {
-                $plant = $plantAssets->first()?->plant;
-                $plantBreakdowns = $breakdowns->where('plant_id', (int) $plantId);
-                $stats = $this->computeMtbf($plantAssets->count(), $days, $plantBreakdowns, $asOf);
-
-                return [
-                    'plant_id' => (int) $plantId,
-                    'name' => $plant?->plant_name ?? "Plant #{$plantId}",
-                    'code' => $plant?->code,
-                    'asset_count' => $plantAssets->count(),
-                    'reliability_rating' => $this->ratingFor($stats['mtbf_hours']),
-                    ...$stats,
-                ];
-            })
-            ->sortBy('mtbf_hours')
-            ->values()
-            ->all();
-    }
-
-    /**
-     * @param  Collection<int, WorkOrder>  $breakdowns
-     * @return list<array<string, mixed>>
-     */
     private function buildTrend(
-        int $assetCount,
+        Collection $assets,
         Collection $breakdowns,
         CarbonInterface $start,
         CarbonInterface $end,
@@ -375,6 +478,7 @@ class MtbfAnalyticsService
     ): array {
         $buckets = [];
         $cursor = $start->copy();
+        $plantIds = $assets->pluck('plant_id')->filter()->unique()->values()->all();
         $bucketDays = match ($granularity) {
             'daily' => 1,
             'monthly' => 30,
@@ -384,9 +488,20 @@ class MtbfAnalyticsService
         while ($cursor->lte($end)) {
             [$key, $label] = $this->bucketKeyAndLabel($cursor, $granularity);
             if (! isset($buckets[$key])) {
+                $bucketEnd = match ($granularity) {
+                    'daily' => $cursor->copy()->endOfDay(),
+                    'monthly' => $cursor->copy()->endOfMonth(),
+                    default => $cursor->copy()->endOfWeek(),
+                };
+                if ($bucketEnd->gt($end)) {
+                    $bucketEnd = $end->copy();
+                }
+
                 $buckets[$key] = [
                     'period_key' => $key,
                     'label' => $label,
+                    'start' => $cursor->copy()->startOfDay(),
+                    'end' => $bucketEnd,
                     'orders' => collect(),
                 ];
             }
@@ -405,6 +520,8 @@ class MtbfAnalyticsService
                 $buckets[$key] = [
                     'period_key' => $key,
                     'label' => $label,
+                    'start' => Carbon::parse($occurredAt)->startOfDay(),
+                    'end' => Carbon::parse($occurredAt)->endOfDay(),
                     'orders' => collect(),
                 ];
             }
@@ -414,8 +531,15 @@ class MtbfAnalyticsService
         ksort($buckets);
 
         return collect($buckets)
-            ->map(function (array $bucket) use ($assetCount, $bucketDays, $end): array {
-                $stats = $this->computeMtbf($assetCount, $bucketDays, $bucket['orders'], $end);
+            ->map(function (array $bucket) use ($assets, $plantIds, $bucketDays, $end): array {
+                $bucketPlantHours = $this->operatingHoursService->scheduledHoursByPlant(
+                    $plantIds,
+                    $bucket['start'],
+                    $bucket['end'],
+                    $bucketDays,
+                );
+                $scheduled = $this->sumScheduledHoursByPlant($assets, $bucketPlantHours);
+                $stats = $this->computeMtbfWithScheduled($scheduled, $bucket['orders'], $end);
 
                 return [
                     'period_key' => $bucket['period_key'],

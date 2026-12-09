@@ -245,7 +245,9 @@ class MttrAnalyticsTest extends TestCase
             'password' => bcrypt('password'),
             'is_active' => true,
         ]);
-        $manager->givePermissionTo('analytics.kpi.view');
+        $role = Role::findOrCreate('Plant Manager', 'web');
+        $role->givePermissionTo('analytics.kpi.view');
+        $manager->assignRole($role);
 
         $response = $this->actingAs($manager, 'sanctum')
             ->getJson('/api/v1/analytics/mttr?days=30');

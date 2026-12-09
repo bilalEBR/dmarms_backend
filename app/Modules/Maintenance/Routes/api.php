@@ -56,15 +56,15 @@ Route::middleware('auth:sanctum')->group(function () {
     Route::post('/work-orders/{id}/verify-production', [WorkOrderController::class, 'verifyProduction'])
         ->whereNumber('id')
         ->middleware('permission:repair_logs.verify');
-    Route::post('/work-orders/{id}/close', [WorkOrderController::class, 'close'])
-        ->whereNumber('id')
-        ->middleware(['permission:work_orders.close', 'role:Technical Manager']);
     Route::post('/work-orders/{id}/reopen', [WorkOrderController::class, 'reopen'])
         ->whereNumber('id')
         ->middleware(['permission:work_orders.reopen', 'role:Technical Manager']);
     Route::post('/work-orders/{id}/cancel', [WorkOrderController::class, 'cancel'])
         ->whereNumber('id')
         ->middleware(['permission:work_orders.close', 'role:Technical Manager']);
+    Route::delete('/work-orders/{id}', [WorkOrderController::class, 'destroy'])
+        ->whereNumber('id')
+        ->middleware('permission:faults.report|work_orders.close');
     Route::post('/work-orders/{id}/select-repair-log', [WorkOrderController::class, 'selectRepairLog'])
         ->whereNumber('id')
         ->middleware(['permission:repair_logs.approve', 'role:Technical Manager']);

@@ -2,12 +2,13 @@
 
 namespace App\Modules\Auth\Controllers;
 
-use App\Foundation\Tenancy\DataScope;
 use App\Http\Controllers\Controller;
 use App\Modules\Auth\Models\GroupShiftSchedule;
 use App\Modules\Auth\Models\ShiftGroup;
-use Illuminate\Http\Request;
+use App\Modules\Auth\Models\ShiftTemplate;
+use Carbon\Carbon;
 use Illuminate\Http\JsonResponse;
+use Illuminate\Http\Request;
 use Illuminate\Support\Facades\DB;
 
 class GroupShiftScheduleController extends Controller
@@ -15,6 +16,13 @@ class GroupShiftScheduleController extends Controller
     public function index(Request $request): JsonResponse
     {
         $query = GroupShiftSchedule::with(['group', 'shiftTemplate']);
+
+        if (! $request->boolean('include_history')) {
+            $now = Carbon::now();
+            $query->where(function ($q) use ($now): void {
+                $q->whereNull('effective_to')->orWhere('effective_to', '>', $now);
+            });
+        }
 
         $plantId = $request->query('plant_id');
         if ($plantId) {
@@ -59,22 +67,30 @@ class GroupShiftScheduleController extends Controller
         ]);
 
         $group = ShiftGroup::findOrFail($validated['shift_group_id']);
-
+        $now = Carbon::now();
+        $date = $validated['schedule_date'];
         $isRestDay = $validated['is_rest_day'] ?? false;
         $shiftTemplateId = $isRestDay ? null : ($validated['shift_template_id'] ?? null);
+        $shiftTemplate = $shiftTemplateId ? ShiftTemplate::find($shiftTemplateId) : null;
 
-        $schedule = GroupShiftSchedule::updateOrCreate(
-            [
-                'shift_group_id' => $group->id,
-                'schedule_date' => $validated['schedule_date'],
-            ],
-            [
+        $schedule = DB::transaction(function () use ($group, $date, $isRestDay, $shiftTemplateId, $shiftTemplate, $now): GroupShiftSchedule {
+            $this->closeOrDeleteOpenRows([$group->id], [$date], $now);
+
+            $effectiveFrom = ($shiftTemplate && $this->isShiftActiveAt($shiftTemplate, $date, $now))
+                ? $now
+                : null;
+
+            return GroupShiftSchedule::create([
                 'tenant_id' => $group->tenant_id,
                 'plant_id' => $group->plant_id,
+                'shift_group_id' => $group->id,
                 'shift_template_id' => $shiftTemplateId,
+                'schedule_date' => $date,
                 'is_rest_day' => $isRestDay,
-            ]
-        );
+                'effective_from' => $effectiveFrom,
+                'effective_to' => null,
+            ]);
+        });
 
         return response()->json([
             'status' => 'success',
@@ -84,7 +100,21 @@ class GroupShiftScheduleController extends Controller
 
     public function destroy(GroupShiftSchedule $schedule): JsonResponse
     {
-        $schedule->delete();
+        $schedule->loadMissing('shiftTemplate');
+        $now = Carbon::now();
+        $date = is_string($schedule->schedule_date)
+            ? $schedule->schedule_date
+            : $schedule->schedule_date->format('Y-m-d');
+
+        if (
+            $schedule->effective_to === null
+            && $schedule->shiftTemplate
+            && $this->isShiftActiveAt($schedule->shiftTemplate, $date, $now)
+        ) {
+            $schedule->update(['effective_to' => $now]);
+        } else {
+            $schedule->delete();
+        }
 
         return response()->json([
             'status' => 'success',
@@ -93,7 +123,7 @@ class GroupShiftScheduleController extends Controller
     }
 
     /**
-     * Bulk assign or clear group shift schedules across multiple groups and dates
+     * Bulk assign or clear group shift schedules across multiple groups and dates.
      */
     public function bulk(Request $request): JsonResponse
     {
@@ -112,36 +142,42 @@ class GroupShiftScheduleController extends Controller
         $clear = $validated['clear'] ?? false;
         $isRestDay = $validated['is_rest_day'] ?? false;
         $shiftTemplateId = $isRestDay ? null : ($validated['shift_template_id'] ?? null);
+        $shiftTemplate = $shiftTemplateId ? ShiftTemplate::find($shiftTemplateId) : null;
 
         $groups = ShiftGroup::whereIn('id', $groupIds)->get()->keyBy('id');
-
+        $now = Carbon::now();
         $affectedCount = 0;
 
-        DB::transaction(function () use ($groupIds, $dates, $clear, $isRestDay, $shiftTemplateId, $groups, &$affectedCount) {
+        DB::transaction(function () use ($groupIds, $dates, $clear, $isRestDay, $shiftTemplateId, $shiftTemplate, $groups, $now, &$affectedCount): void {
             if ($clear) {
-                $affectedCount = GroupShiftSchedule::whereIn('shift_group_id', $groupIds)
-                    ->whereIn('schedule_date', $dates)
-                    ->delete();
+                $affectedCount = $this->closeOrDeleteOpenRows($groupIds, $dates, $now);
+
                 return;
             }
 
             foreach ($groupIds as $groupId) {
                 $group = $groups->get($groupId);
-                if (!$group) continue;
+                if (! $group) {
+                    continue;
+                }
 
                 foreach ($dates as $date) {
-                    GroupShiftSchedule::updateOrCreate(
-                        [
-                            'shift_group_id' => $groupId,
-                            'schedule_date' => $date,
-                        ],
-                        [
-                            'tenant_id' => $group->tenant_id,
-                            'plant_id' => $group->plant_id,
-                            'shift_template_id' => $shiftTemplateId,
-                            'is_rest_day' => $isRestDay,
-                        ]
-                    );
+                    $this->closeOrDeleteOpenRows([$groupId], [$date], $now);
+
+                    $effectiveFrom = ($shiftTemplate && $this->isShiftActiveAt($shiftTemplate, $date, $now))
+                        ? $now
+                        : null;
+
+                    GroupShiftSchedule::create([
+                        'tenant_id' => $group->tenant_id,
+                        'plant_id' => $group->plant_id,
+                        'shift_group_id' => $groupId,
+                        'shift_template_id' => $shiftTemplateId,
+                        'schedule_date' => $date,
+                        'is_rest_day' => $isRestDay,
+                        'effective_from' => $effectiveFrom,
+                        'effective_to' => null,
+                    ]);
                     $affectedCount++;
                 }
             }
@@ -150,9 +186,62 @@ class GroupShiftScheduleController extends Controller
         return response()->json([
             'status' => 'success',
             'message' => $clear
-                ? "Cleared group schedules."
-                : ($isRestDay ? "Scheduled Rest Day for groups." : "Assigned shift to groups."),
+                ? 'Cleared group schedules.'
+                : ($isRestDay ? 'Scheduled Rest Day for groups.' : 'Assigned shift to groups.'),
             'affected_cells' => $affectedCount,
         ]);
+    }
+
+    /**
+     * Close open schedules that are currently active (preserving worked history)
+     * and hard-delete future/unstarted schedules.
+     *
+     * @param  array<int>  $groupIds
+     * @param  array<int, string>  $dates
+     */
+    private function closeOrDeleteOpenRows(array $groupIds, array $dates, Carbon $now): int
+    {
+        $openRows = GroupShiftSchedule::with('shiftTemplate')
+            ->whereIn('shift_group_id', $groupIds)
+            ->whereIn('schedule_date', $dates)
+            ->whereNull('effective_to')
+            ->get();
+
+        $affected = 0;
+        foreach ($openRows as $row) {
+            $date = is_string($row->schedule_date)
+                ? $row->schedule_date
+                : $row->schedule_date->format('Y-m-d');
+
+            if ($row->shiftTemplate && $this->isShiftActiveAt($row->shiftTemplate, $date, $now)) {
+                $row->update(['effective_to' => $now]);
+            } else {
+                $row->delete();
+            }
+            $affected++;
+        }
+
+        return $affected;
+    }
+
+    /**
+     * Is `$shift` scheduled for `$date` currently running at `$now`?
+     */
+    private function isShiftActiveAt(ShiftTemplate $shift, string $date, Carbon $now): bool
+    {
+        if (! $shift->is_active) {
+            return false;
+        }
+
+        $start = Carbon::parse($date . ' ' . $shift->start_time);
+        $end = Carbon::parse($date . ' ' . $shift->end_time);
+
+        if ($shift->start_time === $shift->end_time) {
+            $end = $start->copy()->addDay();
+        } elseif ($shift->start_time > $shift->end_time) {
+            $end = $end->addDay();
+        }
+
+        return $now->gte($start) && $now->lt($end);
     }
 }

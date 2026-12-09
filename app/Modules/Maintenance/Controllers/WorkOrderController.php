@@ -45,7 +45,6 @@ class WorkOrderController extends Controller
                 WorkOrder::STATUS_HANDOVER,
                 WorkOrder::STATUS_READY_FOR_VERIFICATION,
                 WorkOrder::STATUS_REOPENED,
-                WorkOrder::STATUS_READY_FOR_CLOSURE,
                 WorkOrder::STATUS_COMPLETED,
                 WorkOrder::STATUS_REJECTED,
             ])],
@@ -146,7 +145,6 @@ class WorkOrderController extends Controller
             $statsAssigned = (clone $statsBase)->where('status', WorkOrder::STATUS_ASSIGNED)->count();
             $statsInProgress = (clone $statsBase)->where('status', WorkOrder::STATUS_IN_PROGRESS)->count();
             $statsVerification = (clone $statsBase)->where('status', WorkOrder::STATUS_READY_FOR_VERIFICATION)->count();
-            $statsClosure = (clone $statsBase)->where('status', WorkOrder::STATUS_READY_FOR_CLOSURE)->count();
             $statsCompleted = (clone $statsBase)->where('status', WorkOrder::STATUS_COMPLETED)->count();
 
             $items = collect($paginated->items())
@@ -169,7 +167,6 @@ class WorkOrderController extends Controller
                         'assigned' => $statsAssigned,
                         'in_progress' => $statsInProgress,
                         'verification' => $statsVerification,
-                        'closure' => $statsClosure,
                         'completed' => $statsCompleted,
                     ],
                 ],
@@ -362,14 +359,18 @@ class WorkOrderController extends Controller
         $workOrder = WorkOrder::findOrFail($id);
         $latestLog = $workOrder->repairLog()->first();
 
-        if (! $latestLog) {
-            throw new HttpException(422, 'No repair log is available for production verification.');
-        }
-
-        if ($validated['decision'] === 'Approve') {
-            $this->repairLogs->approveProduction($latestLog, $request->user());
+        if ($latestLog) {
+            if ($validated['decision'] === 'Approve') {
+                $this->repairLogs->approveProduction($latestLog, $request->user());
+            } else {
+                $this->repairLogs->rejectProduction($latestLog, $request->user(), $validated['reason']);
+            }
         } else {
-            $this->repairLogs->rejectProduction($latestLog, $request->user(), $validated['reason']);
+            if ($validated['decision'] === 'Approve') {
+                $this->workflow->productionApprove($workOrder, $request->user());
+            } else {
+                $this->workflow->productionReject($workOrder, $request->user(), $validated['reason']);
+            }
         }
 
         return $this->respondWithDetail(
@@ -379,14 +380,6 @@ class WorkOrderController extends Controller
                 ? 'Production Release Gate approved.'
                 : 'Production Release Gate rejected.'
         );
-    }
-
-    public function close(Request $request, int $id): JsonResponse
-    {
-        $workOrder = WorkOrder::findOrFail($id);
-        $this->workflow->hardClose($workOrder, $request->user());
-
-        return $this->respondWithDetail($workOrder->fresh(), $request->user(), 'Work order closed.');
     }
 
     public function reopen(Request $request, int $id): JsonResponse
@@ -411,6 +404,27 @@ class WorkOrderController extends Controller
         $this->workflow->cancel($workOrder, $request->user(), $validated['reason'] ?? null);
 
         return $this->respondWithDetail($workOrder->fresh(), $request->user(), 'Work order cancelled.');
+    }
+
+    public function destroy(Request $request, int $id): JsonResponse
+    {
+        $user = $request->user();
+        $workOrder = WorkOrder::findOrFail($id);
+
+        if (
+            ! $user->hasRole('Technical Manager')
+            && (int) $workOrder->reported_by_user_id !== (int) $user->id
+        ) {
+            throw new HttpException(403, 'You are not allowed to delete this work order.');
+        }
+
+        $this->workflow->deleteUnassigned($workOrder, $user);
+
+        return response()->json([
+            'status' => 'success',
+            'message' => 'Work order deleted.',
+            'data' => null,
+        ]);
     }
 
     public function selectRepairLog(Request $request, int $id): JsonResponse
