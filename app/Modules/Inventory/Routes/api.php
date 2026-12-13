@@ -15,6 +15,8 @@ Route::middleware('auth:sanctum')->group(function () {
         Route::get('/categories', [SparePartCategoryController::class, 'index']);
         Route::get('/transactions', [StockTransactionController::class, 'index']);
         Route::get('/purchase-requests', [PurchaseRequestController::class, 'index']);
+        Route::get('/purchase-requests/aggregated', [PurchaseRequestController::class, 'aggregated']);
+        Route::get('/low-stock-alerts', [SparePartController::class, 'lowStockAlerts']);
     });
 
     // Spare part category writes (reuse inventory permissions)
@@ -51,4 +53,13 @@ Route::middleware('auth:sanctum')->group(function () {
     // Purchase Requests
     Route::post('/purchase-requests', [PurchaseRequestController::class, 'store'])
         ->middleware('permission:procurement.request');
+    Route::patch('/purchase-requests/{id}/approve', [PurchaseRequestController::class, 'approve'])
+        ->whereNumber('id')
+        ->middleware('permission:procurement.approve');
+    Route::patch('/purchase-requests/{id}/reject', [PurchaseRequestController::class, 'reject'])
+        ->whereNumber('id')
+        ->middleware('permission:procurement.approve');
+    Route::patch('/purchase-requests/{id}/status', [PurchaseRequestController::class, 'updateStatus'])
+        ->whereNumber('id')
+        ->middleware('permission:procurement.approve');
 });
