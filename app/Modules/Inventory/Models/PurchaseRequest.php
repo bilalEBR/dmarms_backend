@@ -26,6 +26,11 @@ class PurchaseRequest extends Model
         'expected_arrival_date',
     ];
 
+    public function plant(): BelongsTo
+    {
+        return $this->belongsTo(Plant::class, 'plant_id');
+    }
+
     public function sparePart(): BelongsTo
     {
         return $this->belongsTo(SparePart::class, 'spare_part_id');
