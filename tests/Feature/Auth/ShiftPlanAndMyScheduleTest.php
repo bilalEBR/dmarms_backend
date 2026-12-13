@@ -7,6 +7,8 @@ use App\Modules\Auth\Models\ShiftGroup;
 use App\Modules\Auth\Models\ShiftTemplate;
 use App\Modules\Auth\Models\User;
 use App\Modules\Auth\Models\UserShiftSchedule;
+use App\Modules\Auth\Services\ShiftResolutionService;
+use Carbon\Carbon;
 use App\Modules\Organization\Models\City;
 use App\Modules\Organization\Models\Plant;
 use App\Modules\Organization\Models\Tenant;
@@ -21,6 +23,7 @@ class ShiftPlanAndMyScheduleTest extends TestCase
 
     public function test_shift_leader_can_plan_monthly_auto_rotation_and_worker_sees_effective_schedule(): void
     {
+        Carbon::setTestNow(Carbon::parse('2026-12-13 10:00:00'));
         Permission::findOrCreate('shifts.assign', 'web');
         Permission::findOrCreate('shifts.view', 'web');
 
@@ -175,6 +178,122 @@ class ShiftPlanAndMyScheduleTest extends TestCase
             $night->id,
             GroupShiftSchedule::where('shift_group_id', $groupB->id)->whereDate('schedule_date', '2026-12-14')->value('shift_template_id')
         );
+
+        // Today or past start_date must be rejected to prevent conflict with live shifts
+        $this->actingAs($leader, 'sanctum')
+            ->postJson('/api/v1/auth/group-shift-schedules/plan', [
+                'start_date' => '2026-12-13',
+                'weeks' => 1,
+                'assignments' => [
+                    ['shift_group_id' => $groupA->id, 'shift_template_id' => $morning->id],
+                ],
+            ])
+            ->assertStatus(422)
+            ->assertJsonValidationErrors(['start_date']);
+
+        Carbon::setTestNow();
+    }
+
+    public function test_on_duty_endpoint_excludes_unscheduled_default_shift_users_while_preserving_work_order_resolution(): void
+    {
+        Permission::findOrCreate('shifts.view', 'web');
+        $leaderRole = Role::findOrCreate('Shift Leader', 'web');
+        $leaderRole->givePermissionTo(['shifts.view']);
+
+        $city = City::create(['name' => 'Addis Ababa', 'region' => 'AA']);
+        $tenant = Tenant::create([
+            'company_name' => 'Roster Strict Mfg',
+            'city_id' => $city->id,
+            'industry_type' => 'Manufacturing',
+            'status' => 'Active',
+        ]);
+        $plant = Plant::create([
+            'tenant_id' => $tenant->id,
+            'city_id' => $city->id,
+            'plant_name' => 'Plant 2',
+            'code' => 'P2',
+            'is_active' => true,
+        ]);
+
+        $morning = ShiftTemplate::create([
+            'tenant_id' => $tenant->id,
+            'plant_id' => $plant->id,
+            'shift_name' => 'Morning',
+            'start_time' => '06:00:00',
+            'end_time' => '14:00:00',
+            'is_active' => true,
+        ]);
+
+        $groupA = ShiftGroup::create(['tenant_id' => $tenant->id, 'plant_id' => $plant->id, 'name' => 'Group A', 'code' => 'GA', 'is_active' => true]);
+
+        $leader = User::create([
+            'tenant_id' => $tenant->id,
+            'plant_id' => $plant->id,
+            'name' => 'SL User',
+            'email' => 'sl2@test.com',
+            'password' => 'secret123',
+            'is_active' => true,
+        ]);
+        $leader->assignRole($leaderRole);
+
+        $groupMember = User::create([
+            'tenant_id' => $tenant->id,
+            'plant_id' => $plant->id,
+            'shift_group_id' => $groupA->id,
+            'name' => 'Group Member',
+            'email' => 'gm@test.com',
+            'password' => 'secret123',
+            'is_active' => true,
+        ]);
+
+        $overrideWorker = User::create([
+            'tenant_id' => $tenant->id,
+            'plant_id' => $plant->id,
+            'name' => 'Override Worker',
+            'email' => 'ow@test.com',
+            'password' => 'secret123',
+            'is_active' => true,
+        ]);
+
+        $unscheduledDefaultUser = User::create([
+            'tenant_id' => $tenant->id,
+            'plant_id' => $plant->id,
+            'default_shift_template_id' => $morning->id,
+            'name' => 'Default Only User',
+            'email' => 'def@test.com',
+            'password' => 'secret123',
+            'is_active' => true,
+        ]);
+
+        $date = '2026-12-13';
+        GroupShiftSchedule::create([
+            'tenant_id' => $tenant->id,
+            'plant_id' => $plant->id,
+            'shift_group_id' => $groupA->id,
+            'shift_template_id' => $morning->id,
+            'schedule_date' => $date,
+            'is_rest_day' => false,
+        ]);
+
+        UserShiftSchedule::create([
+            'tenant_id' => $tenant->id,
+            'plant_id' => $plant->id,
+            'user_id' => $overrideWorker->id,
+            'shift_template_id' => $morning->id,
+            'work_date' => $date,
+            'is_rest_day' => false,
+        ]);
+
+        $res = $this->actingAs($leader, 'sanctum')
+            ->getJson("/api/v1/auth/shift-assignments/on-duty?plant_id={$plant->id}&at={$date}T09:00:00")
+            ->assertOk();
+
+        $ids = collect($res->json('data.users'))->pluck('id')->all();
+        $this->assertEqualsCanonicalizing([$groupMember->id, $overrideWorker->id], $ids);
+        $this->assertNotContains($unscheduledDefaultUser->id, $ids);
+
+        // Work order technician check (isOnDutyAt) still preserves default_shift_template_id fallback
+        $this->assertTrue(app(ShiftResolutionService::class)->isOnDutyAt($unscheduledDefaultUser, Carbon::parse("{$date} 09:00:00")));
     }
 }
 
