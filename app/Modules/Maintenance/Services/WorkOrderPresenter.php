@@ -63,6 +63,7 @@ class WorkOrderPresenter
             'started_at' => $workOrder->started_at,
             'handover_at' => $workOrder->handover_at,
             'handover_notes' => $canSeeRepairDetails ? $workOrder->handover_notes : null,
+            'shift_handoffs' => $workOrder->shift_handoffs ?? [],
             'ready_for_verification_at' => $workOrder->ready_for_verification_at,
             'downtime_start_at' => $workOrder->downtime_start_at,
             'downtime_end_at' => $workOrder->downtime_end_at,
@@ -173,6 +174,7 @@ class WorkOrderPresenter
                 WorkOrder::STATUS_REOPENED,
             ], true),
             'handover' => $isTechnician && $isAssignedTech && $workOrder->status === WorkOrder::STATUS_IN_PROGRESS,
+            'shift_handoff' => $isTechnician && $isAssignedTech && $workOrder->status === WorkOrder::STATUS_IN_PROGRESS,
             'submit_log' => $canSubmitLog,
             'verify_production' => $user->can('repair_logs.verify')
                 && in_array($workOrder->status, [
@@ -200,7 +202,8 @@ class WorkOrderPresenter
             ], true),
             'delete' => ($isTechnicalManager || (int) $workOrder->reported_by_user_id === (int) $user->id)
                 && $workOrder->status === WorkOrder::STATUS_PENDING
-                && $workOrder->assigned_tech_id === null,
+                && $workOrder->assigned_tech_id === null
+                && empty($workOrder->shift_handoffs),
             'feedback' => $isTechnician || $isTechnicalManager,
             'view_log_details' => $isTechnician || $isTechnicalManager,
         ];

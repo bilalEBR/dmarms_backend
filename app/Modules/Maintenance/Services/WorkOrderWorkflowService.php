@@ -189,6 +189,41 @@ class WorkOrderWorkflowService
         return $fresh;
     }
 
+    /**
+     * Hand off an In-Progress work order to the next shift while keeping
+     * downtime running and returning the job to TM's awaiting-assignment queue.
+     */
+    public function shiftHandoff(WorkOrder $workOrder, User $actor, string $note): WorkOrder
+    {
+        $this->assertAssignedTechnician($workOrder, $actor);
+
+        if ($workOrder->status !== WorkOrder::STATUS_IN_PROGRESS) {
+            $this->fail('Only an in-progress work order can be handed off to the next shift.');
+        }
+
+        $handoffs = is_array($workOrder->shift_handoffs) ? $workOrder->shift_handoffs : [];
+        $handoffs[] = [
+            'by_user_id' => (int) $actor->id,
+            'by_name' => $actor->name,
+            'handed_off_at' => Carbon::now()->toIso8601String(),
+            'note' => trim($note),
+        ];
+
+        $workOrder->update([
+            'status' => WorkOrder::STATUS_PENDING,
+            'assigned_tech_id' => null,
+            'assigned_at' => null,
+            'accepted_at' => null,
+            'started_at' => null,
+            'shift_handoffs' => $handoffs,
+        ]);
+
+        $fresh = $workOrder->fresh();
+        WorkOrderUpdatedBroadcast::dispatchSafely($fresh, 'shift_handoff', $actor);
+
+        return $fresh;
+    }
+
     public function productionApprove(WorkOrder $workOrder, User $actor): WorkOrder
     {
         if (! in_array($workOrder->status, [
@@ -418,8 +453,8 @@ class WorkOrderWorkflowService
             $this->fail('Only pending unassigned work orders can be deleted.');
         }
 
-        if ($workOrder->repairLogs()->exists() || $workOrder->usedSpareParts()->exists()) {
-            $this->fail('This work order already has repair activity and cannot be deleted.');
+        if ($workOrder->repairLogs()->exists() || $workOrder->usedSpareParts()->exists() || ! empty($workOrder->shift_handoffs)) {
+            $this->fail('This work order already has repair or shift handoff activity and cannot be deleted.');
         }
 
         DB::transaction(function () use ($workOrder, $actor): void {

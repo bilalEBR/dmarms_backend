@@ -68,6 +68,7 @@ class WorkOrder extends Model
         'started_at',
         'handover_at',
         'handover_notes',
+        'shift_handoffs',
         'ready_for_verification_at',
         'production_verification_status',
         'production_verified_at',
@@ -97,6 +98,7 @@ class WorkOrder extends Model
         'mttr_minutes' => 'integer',
         'closed_at' => 'datetime',
         'reopened_at' => 'datetime',
+        'shift_handoffs' => 'array',
     ];
 
     public function tenant(): BelongsTo
