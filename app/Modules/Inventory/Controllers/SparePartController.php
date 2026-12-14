@@ -122,6 +122,92 @@ class SparePartController extends Controller
     }
 
     /**
+     * ALL LOW-STOCK ALERTS (both local and imported parts at or below minimum_stock_level)
+     * Supports server-side pagination, search, source filter, stock_status, and plant_id.
+     */
+    public function lowStockAlerts(Request $request): JsonResponse
+    {
+        $base = SparePart::query()
+            ->whereColumn('stock_quantity', '<=', 'minimum_stock_level')
+            ->whereDoesntHave('purchaseRequests', function ($q) {
+                $q->whereIn('status', [
+                    'Pending',
+                    'Approved',
+                    'Bank_Forex_Processing',
+                    'Import_In_Transit',
+                ]);
+            });
+
+        $stats = [
+            'total' => (clone $base)->count(),
+            'out_of_stock' => (clone $base)->where('stock_quantity', '<=', 0)->count(),
+            'imported' => (clone $base)->where('is_imported', true)->count(),
+            'local' => (clone $base)->where('is_imported', false)->count(),
+        ];
+
+        $query = (clone $base)
+            ->with(['category', 'plant'])
+            ->withCount([
+                'purchaseRequests as pending_requests_count' => fn ($q) => $q->where('status', 'Pending'),
+            ])
+            ->orderByRaw('CASE WHEN stock_quantity <= 0 THEN 0 ELSE 1 END')
+            ->orderBy('stock_quantity')
+            ->orderBy('part_name');
+
+        if ($search = trim((string) $request->query('search', ''))) {
+            $like = "%{$search}%";
+            $query->where(function ($builder) use ($like) {
+                $builder->where('part_name', 'like', $like)
+                    ->orWhereHas('category', fn ($cat) => $cat->where('name', 'like', $like))
+                    ->orWhereHas('plant', fn ($plant) => $plant->where('plant_name', 'like', $like));
+            });
+        }
+
+        if ($request->filled('plant_id') && $request->query('plant_id') !== 'all') {
+            $query->where('plant_id', $request->integer('plant_id'));
+        }
+
+        $source = $request->query('source');
+        if ($source === 'imported') {
+            $query->where('is_imported', true);
+        } elseif ($source === 'local') {
+            $query->where('is_imported', false);
+        }
+
+        $stockStatus = $request->query('stock_status');
+        if ($stockStatus === 'out') {
+            $query->where('stock_quantity', '<=', 0);
+        } elseif ($stockStatus === 'low') {
+            $query->where('stock_quantity', '>', 0);
+        }
+
+        if ($request->has('page') || $request->has('per_page') || $request->boolean('paginate')) {
+            $perPage = max(1, min((int) $request->query('per_page', 10), 100));
+            $paginated = $query->paginate($perPage);
+
+            return response()->json([
+                'status' => 'success',
+                'data' => $paginated->items(),
+                'meta' => [
+                    'current_page' => $paginated->currentPage(),
+                    'last_page' => $paginated->lastPage(),
+                    'per_page' => $paginated->perPage(),
+                    'total' => $paginated->total(),
+                    'from' => $paginated->firstItem(),
+                    'to' => $paginated->lastItem(),
+                    'stats' => $stats,
+                ],
+            ]);
+        }
+
+        return response()->json([
+            'status' => 'success',
+            'data' => $query->get(),
+            'meta' => ['stats' => $stats],
+        ]);
+    }
+
+    /**
      * FOREX-AWARE PROCUREMENT RISK ALERT ENDPOINT
      * Filters imported spare parts that hit reorder thresholds with 4-6 month lead times.
      */

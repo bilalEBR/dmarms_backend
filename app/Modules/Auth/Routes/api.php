@@ -2,6 +2,7 @@
 
 use Illuminate\Support\Facades\Route;
 use App\Modules\Auth\Controllers\AuthController;
+use App\Modules\Auth\Controllers\RoleController;
 use App\Modules\Auth\Controllers\UserController;
 use App\Modules\Auth\Controllers\ShiftTemplateController;
 use App\Modules\Auth\Controllers\UserShiftScheduleController;
@@ -30,6 +31,17 @@ Route::middleware('auth:sanctum')->group(function () {
 
     Route::get('/roles', [UserController::class, 'roles'])
         ->middleware('permission:users.view');
+
+    Route::get('/custom-roles', [RoleController::class, 'index'])
+        ->middleware('permission:roles.assign');
+    Route::post('/custom-roles', [RoleController::class, 'store'])
+        ->middleware('permission:roles.assign');
+    Route::put('/custom-roles/{id}', [RoleController::class, 'update'])
+        ->whereNumber('id')
+        ->middleware('permission:roles.assign');
+    Route::delete('/custom-roles/{id}', [RoleController::class, 'destroy'])
+        ->whereNumber('id')
+        ->middleware('permission:roles.assign');
 
     Route::post('/users', [UserController::class, 'store'])
         ->middleware(['permission:users.create', 'permission:roles.assign']);

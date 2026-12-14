@@ -132,8 +132,11 @@ class ShiftResolutionService
      *
      * @return Collection<int, int>
      */
-    public function onDutyUserIdsAt(CarbonInterface $at, ?int $plantId = null): Collection
-    {
+    public function onDutyUserIdsAt(
+        CarbonInterface $at,
+        ?int $plantId = null,
+        bool $includeDefaultFallback = true,
+    ): Collection {
         $date = $at->toDateString();
         $yesterday = $at->copy()->subDay()->toDateString();
         $dates = [$date, $yesterday];
@@ -156,7 +159,7 @@ class ShiftResolutionService
         $time = $at->format('H:i:s');
 
         return $users
-            ->filter(fn ($user) => $this->evaluate($user, $time, $date, $yesterday, $overrides, $groupOverrides, $at))
+            ->filter(fn ($user) => $this->evaluate($user, $time, $date, $yesterday, $overrides, $groupOverrides, $at, $includeDefaultFallback))
             ->pluck('id')
             ->values();
     }
@@ -218,6 +221,7 @@ class ShiftResolutionService
         array $overrides,
         array $groupOverrides = [],
         ?CarbonInterface $at = null,
+        bool $includeDefaultFallback = true,
     ): ?ShiftTemplate {
         // 1. Individual worker override (highest priority)
         $key = $user->id . '|' . $date;
@@ -246,8 +250,8 @@ class ShiftResolutionService
             }
         }
 
-        // 3. User default baseline
-        return $user->defaultShiftTemplate;
+        // 3. User default baseline (excluded when strictly checking explicit roster)
+        return $includeDefaultFallback ? $user->defaultShiftTemplate : null;
     }
 
     /**
@@ -279,14 +283,15 @@ class ShiftResolutionService
         array $overrides,
         array $groupOverrides = [],
         ?CarbonInterface $at = null,
+        bool $includeDefaultFallback = true,
     ): bool {
-        $current = $this->shiftRow($user, $date, $overrides, $groupOverrides, $at);
+        $current = $this->shiftRow($user, $date, $overrides, $groupOverrides, $at, $includeDefaultFallback);
         if ($current && $current->is_active && $this->coversSameDay($current, $time)) {
             return true;
         }
 
         // Morning tail of the previous date's overnight shift.
-        $previous = $this->shiftRow($user, $yesterday, $overrides, $groupOverrides, $at);
+        $previous = $this->shiftRow($user, $yesterday, $overrides, $groupOverrides, $at, $includeDefaultFallback);
         if ($previous && $previous->is_active && $this->isOvernight($previous) && $time <= $previous->end_time) {
             return true;
         }

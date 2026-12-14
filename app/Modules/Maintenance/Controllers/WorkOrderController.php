@@ -349,6 +349,22 @@ class WorkOrderController extends Controller
         return $this->respondWithDetail($workOrder->fresh(), $request->user(), 'Work handed over.');
     }
 
+    public function shiftHandoff(Request $request, int $id): JsonResponse
+    {
+        $validated = $request->validate([
+            'note' => ['required', 'string', 'max:2000'],
+        ]);
+
+        $workOrder = WorkOrder::findOrFail($id);
+        $this->workflow->shiftHandoff($workOrder, $request->user(), $validated['note']);
+
+        return $this->respondWithDetail(
+            $workOrder->fresh(),
+            $request->user(),
+            'Work order handed off to next shift.'
+        );
+    }
+
     public function verifyProduction(Request $request, int $id): JsonResponse
     {
         $validated = $request->validate([

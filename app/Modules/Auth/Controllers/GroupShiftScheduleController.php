@@ -199,7 +199,7 @@ class GroupShiftScheduleController extends Controller
     public function plan(Request $request, GroupShiftPlanService $planService): JsonResponse
     {
         $validated = $request->validate([
-            'start_date' => ['required', 'date_format:Y-m-d'],
+            'start_date' => ['required', 'date_format:Y-m-d', 'after:today'],
             'weeks' => ['required', 'integer', 'min:1', 'max:12'],
             'auto_rotate' => ['sometimes', 'boolean'],
             'preserve_existing' => ['sometimes', 'boolean'],

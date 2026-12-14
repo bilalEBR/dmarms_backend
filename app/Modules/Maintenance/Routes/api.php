@@ -51,6 +51,9 @@ Route::middleware('auth:sanctum')->group(function () {
     Route::post('/work-orders/{id}/handover', [WorkOrderController::class, 'handover'])
         ->whereNumber('id')
         ->middleware('permission:work_orders.update_status');
+    Route::post('/work-orders/{id}/shift-handoff', [WorkOrderController::class, 'shiftHandoff'])
+        ->whereNumber('id')
+        ->middleware('permission:work_orders.update_status');
 
     // Parallel gates, closure, and explicit reopen
     Route::post('/work-orders/{id}/verify-production', [WorkOrderController::class, 'verifyProduction'])

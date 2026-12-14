@@ -154,6 +154,7 @@ return [
             'users.delete',
             'roles.assign',
             'assets.view',
+            'inventory.view',
             'work_orders.view',
             'forecasting.view',
             'analytics.kpi.view',

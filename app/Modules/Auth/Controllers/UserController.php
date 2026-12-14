@@ -186,13 +186,33 @@ class UserController extends Controller
      */
     public function roles(): JsonResponse
     {
-        $roles = Role::with('permissions')
-            ->whereIn('name', $this->assignableRoleNames())
-            ->orderBy('name')
-            ->get()
+        $scope = $this->scope();
+        $systemNames = $this->systemAssignableRoleNames();
+
+        $query = Role::with('permissions')->orderBy('is_system', 'desc')->orderBy('name');
+
+        if ($scope->isGlobal()) {
+            $query->where('is_system', true)->whereIn('name', $systemNames);
+        } elseif ($scope->isTenant()) {
+            $query->where(function ($q) use ($systemNames, $scope) {
+                $q->where(fn ($sys) => $sys->where('is_system', true)->whereIn('name', $systemNames))
+                    ->orWhere(fn ($cust) => $cust->where('is_system', false)->where('tenant_id', $scope->tenantId));
+            });
+        } else {
+            $query->where(function ($q) use ($systemNames, $scope) {
+                $q->where(fn ($sys) => $sys->where('is_system', true)->whereIn('name', $systemNames))
+                    ->orWhere(fn ($cust) => $cust->where('is_system', false)
+                        ->where('tenant_id', $scope->tenantId)
+                        ->where('plant_id', $scope->plantId));
+            });
+        }
+
+        $roles = $query->get()
             ->map(fn ($role) => [
                 'id' => $role->id,
                 'name' => $role->name,
+                'is_system' => (bool) $role->is_system,
+                'plant_id' => $role->plant_id,
                 'permissions' => $role->permissions->pluck('name')->values(),
             ]);
 
@@ -280,13 +300,19 @@ class UserController extends Controller
             $this->quotaService->assertCanAssignRole($quotaTenantId, $quotaPlantId, $validated['role']);
         }
 
-        $role = $validated['role'];
+        $roleName = $validated['role'];
         unset($validated['role']);
+
+        $roleModel = $this->resolveAssignableRole(
+            $roleName,
+            isset($validated['tenant_id']) ? (int) $validated['tenant_id'] : $scope->tenantId,
+            isset($validated['plant_id']) ? (int) $validated['plant_id'] : $scope->plantId
+        );
 
         $validated['password'] = Hash::make($validated['password']);
 
         $user = User::create($validated);
-        $user->assignRole($role);
+        $user->assignRole($roleModel);
 
         return response()->json(['status' => 'success', 'data' => $user], 201);
     }
@@ -385,13 +411,19 @@ class UserController extends Controller
             );
         }
 
-        $role = $validated['role'];
+        $roleName = $validated['role'];
         unset($validated['role']);
+
+        $roleModel = $this->resolveAssignableRole(
+            $roleName,
+            $user->tenant_id ? (int) $user->tenant_id : null,
+            $newPlantId ?? ($user->plant_id ? (int) $user->plant_id : null)
+        );
 
         $user->update($validated);
 
-        if (! $user->hasRole($role)) {
-            $user->syncRoles([$role]);
+        if (! $user->roles()->where('roles.id', $roleModel->id)->exists()) {
+            $user->syncRoles([$roleModel]);
         }
 
         return response()->json(['status' => 'success', 'data' => $user->fresh(['roles', 'tenant', 'plant'])]);
@@ -427,21 +459,75 @@ class UserController extends Controller
     }
 
     /**
-     * Role names the current caller may assign to users.
+     * Built-in system role names the current caller may assign.
      *
      * @return array<int, string>
      */
-    private function assignableRoleNames(): array
+    private function systemAssignableRoleNames(): array
     {
         $scope = $this->scope();
         $key = $scope->isGlobal() ? 'global' : ($scope->isTenant() ? 'tenant' : 'plant');
         $assignable = config("access.assignable_roles.{$key}", []);
 
         if ($assignable === '*') {
-            return Role::where('name', '!=', 'Super Admin')->orderBy('name')->pluck('name')->all();
+            return Role::where('is_system', true)
+                ->where('name', '!=', 'Super Admin')
+                ->orderBy('name')
+                ->pluck('name')
+                ->all();
         }
 
         return $assignable;
+    }
+
+    /**
+     * Role names (system + scoped custom roles) the current caller may assign.
+     *
+     * @return array<int, string>
+     */
+    private function assignableRoleNames(): array
+    {
+        $names = $this->systemAssignableRoleNames();
+        $scope = $this->scope();
+
+        if ($scope->isGlobal()) {
+            return $names;
+        }
+
+        $customQuery = Role::where('is_system', false)
+            ->where('tenant_id', $scope->tenantId);
+
+        if ($scope->isPlant()) {
+            $customQuery->where('plant_id', $scope->plantId);
+        }
+
+        return array_values(array_unique(array_merge(
+            $names,
+            $customQuery->pluck('name')->all()
+        )));
+    }
+
+    private function resolveAssignableRole(string $name, ?int $tenantId, ?int $plantId): Role
+    {
+        $systemRole = Role::where('is_system', true)->where('name', $name)->first();
+        if ($systemRole) {
+            return $systemRole;
+        }
+
+        $customRole = Role::where('is_system', false)
+            ->where('name', $name)
+            ->where('tenant_id', $tenantId)
+            ->when($plantId !== null, fn ($q) => $q->where('plant_id', $plantId))
+            ->first();
+
+        if (! $customRole) {
+            abort(response()->json([
+                'status' => 'error',
+                'message' => 'The selected role is not available for this plant.',
+            ], 422));
+        }
+
+        return $customRole;
     }
 
     /**

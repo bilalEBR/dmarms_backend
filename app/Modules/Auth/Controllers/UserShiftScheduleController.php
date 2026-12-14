@@ -90,7 +90,7 @@ class UserShiftScheduleController extends Controller
         $at = isset($validated['at']) ? Carbon::parse($validated['at']) : Carbon::now();
 
         $service = app(ShiftResolutionService::class);
-        $userIds = $service->onDutyUserIdsAt($at, $plantId);
+        $userIds = $service->onDutyUserIdsAt($at, $plantId, false);
 
         $users = User::with('roles')
             ->whereIn('id', $userIds)
