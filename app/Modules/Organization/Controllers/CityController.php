@@ -11,11 +11,44 @@ use Illuminate\Validation\Rule;
 
 class CityController extends Controller
 {
-    public function index(): JsonResponse
+    public function index(Request $request): JsonResponse
     {
+        $query = City::query()->orderBy('name');
+
+        if ($search = trim((string) $request->query('search', ''))) {
+            $like = "%{$search}%";
+            $query->where(function ($builder) use ($like) {
+                $builder->where('name', 'like', $like)
+                    ->orWhere('region', 'like', $like)
+                    ->orWhere('country', 'like', $like);
+            });
+        }
+
+        if ($request->filled('region') && $request->query('region') !== 'all') {
+            $query->where('region', $request->query('region'));
+        }
+
+        if ($request->has('page') || $request->has('per_page') || $request->boolean('paginate')) {
+            $perPage = max(1, min((int) $request->query('per_page', 10), 100));
+            $paginated = $query->paginate($perPage);
+
+            return response()->json([
+                'status' => 'success',
+                'data' => $paginated->items(),
+                'meta' => [
+                    'current_page' => $paginated->currentPage(),
+                    'last_page' => $paginated->lastPage(),
+                    'per_page' => $paginated->perPage(),
+                    'total' => $paginated->total(),
+                    'from' => $paginated->firstItem(),
+                    'to' => $paginated->lastItem(),
+                ],
+            ]);
+        }
+
         return response()->json([
             'status' => 'success',
-            'data' => City::orderBy('name')->get()
+            'data' => $query->get(),
         ]);
     }
 
