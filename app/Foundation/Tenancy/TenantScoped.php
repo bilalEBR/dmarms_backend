@@ -40,14 +40,25 @@ trait TenantScoped
                 $builder->where("{$table}.tenant_id", $scope->tenantId);
             }
 
-            if (
-                $scope->isPlant()
-                && $scope->plantId
-                && self::tableHasColumn($table, 'plant_id')
-            ) {
-                $builder->where("{$table}.plant_id", $scope->plantId);
+            if ($scope->isPlant()) {
+                $plantColumn = static::plantScopeColumn();
+
+                if (self::tableHasColumn($table, $plantColumn)) {
+                    $scope->plantId
+                        ? $builder->where("{$table}.{$plantColumn}", $scope->plantId)
+                        : $builder->whereRaw('0 = 1');
+                }
             }
         });
+    }
+
+    /**
+     * Column that identifies the owning plant. Models that *are* plants
+     * override this to their primary key.
+     */
+    protected static function plantScopeColumn(): string
+    {
+        return 'plant_id';
     }
 
     protected static function tableHasColumn(string $table, string $column): bool

@@ -13,12 +13,13 @@ class AuthDatabaseSeeder extends Seeder
 {
     public function run(): void
     {
-        // 1. Create the 7 SRS Industrial Roles
+        // 1. Create the SRS Industrial Roles
         $roles = [
             'Super Admin',
             'Company Manager',
             'Plant Manager',
             'Technical Manager',
+            'Shift Leader',
             'Store Officer',
             'Technician',
             'Production Operator',
@@ -65,7 +66,67 @@ class AuthDatabaseSeeder extends Seeder
         ]);
         $plantManager->assignRole('Plant Manager');
 
-        // 5. Seed the RBAC permission catalog + role/permission matrix
+        // 5. Seed the remaining industrial roles (tenant/plant scoped)
+        $companyManager = User::firstOrCreate(
+            ['email' => 'company@habesha.et'],
+            [
+                'tenant_id' => $tenant->id,
+                'name' => 'Abebe Kebede',
+                'password' => Hash::make('password'),
+                'is_active' => true,
+            ]
+        );
+        $companyManager->assignRole('Company Manager');
+
+        $technicalManager = User::firstOrCreate(
+            ['email' => 'technical@habesha.et'],
+            [
+                'tenant_id' => $tenant->id,
+                'plant_id' => $plant->id,
+                'name' => 'Yonas Tesfaye',
+                'password' => Hash::make('password'),
+                'is_active' => true,
+            ]
+        );
+        $technicalManager->assignRole('Technical Manager');
+
+        $storeOfficer = User::firstOrCreate(
+            ['email' => 'store@habesha.et'],
+            [
+                'tenant_id' => $tenant->id,
+                'plant_id' => $plant->id,
+                'name' => 'Marta Alemu',
+                'password' => Hash::make('password'),
+                'is_active' => true,
+            ]
+        );
+        $storeOfficer->assignRole('Store Officer');
+
+        $technician = User::firstOrCreate(
+            ['email' => 'technician@habesha.et'],
+            [
+                'tenant_id' => $tenant->id,
+                'plant_id' => $plant->id,
+                'name' => 'Kebede Mulu',
+                'password' => Hash::make('password'),
+                'is_active' => true,
+            ]
+        );
+        $technician->assignRole('Technician');
+
+        $operator = User::firstOrCreate(
+            ['email' => 'operator@habesha.et'],
+            [
+                'tenant_id' => $tenant->id,
+                'plant_id' => $plant->id,
+                'name' => 'Hana Girma',
+                'password' => Hash::make('password'),
+                'is_active' => true,
+            ]
+        );
+        $operator->assignRole('Production Operator');
+
+        // 6. Seed the RBAC permission catalog + role/permission matrix
         $this->call(PermissionsSeeder::class);
     }
 }

@@ -6,6 +6,7 @@ use Illuminate\Database\Eloquent\Model;
 use Illuminate\Database\Eloquent\Relations\BelongsTo;
 use Illuminate\Database\Eloquent\Relations\HasMany;
 use App\Foundation\Tenancy\TenantScoped;
+use App\Modules\Auth\Models\User;
 
 class Plant extends Model
 {
@@ -13,6 +14,12 @@ class Plant extends Model
 
     protected $table = 'org_plants';
     protected $fillable = ['tenant_id', 'city_id', 'plant_name', 'code', 'is_active'];
+
+    /** A plant row is identified by its own primary key. */
+    protected static function plantScopeColumn(): string
+    {
+        return 'id';
+    }
 
     public function tenant(): BelongsTo
     {
@@ -27,5 +34,11 @@ class Plant extends Model
     public function departments(): HasMany
     {
         return $this->hasMany(Department::class);
+    }
+
+    public function managers(): HasMany
+    {
+        return $this->hasMany(User::class, 'plant_id')
+            ->whereHas('roles', fn ($query) => $query->where('name', 'Plant Manager'));
     }
 }

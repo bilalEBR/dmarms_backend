@@ -17,7 +17,7 @@ return new class extends Migration
             $table->string('title'); // e.g. Monthly Hydraulic Oil Filter Replacement
             $table->enum('frequency_type', ['Calendar_Days', 'Runtime_Hours'])->default('Calendar_Days');
             $table->integer('frequency_interval')->default(30); // Every 30 days or 500 hours
-            
+
             $table->date('last_performed_at')->nullable();
             $table->date('next_due_date');
             $table->boolean('is_active')->default(true);

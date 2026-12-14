@@ -9,12 +9,15 @@ use App\Modules\Organization\Models\Tenant;
 use App\Modules\Organization\Models\Plant;
 use App\Modules\Organization\Models\Department;
 use App\Foundation\Tenancy\TenantScoped;
+use App\Foundation\Uploads\HasPublicImage;
 
 class AssetItem extends Model
 {
-    use TenantScoped;
+    use TenantScoped, HasPublicImage;
 
     protected $table = 'asset_items';
+
+    protected $appends = ['image_url', 'qr_url'];
 
     protected $fillable = [
         'tenant_id',
@@ -56,5 +59,21 @@ class AssetItem extends Model
     public function subsystems(): HasMany
     {
         return $this->hasMany(Subsystem::class, 'asset_item_id');
+    }
+
+    /**
+     * The QR payload is always a frontend URL, never a raw UID. That keeps
+     * printed labels useful after login and lets a future mobile client
+     * register the same URL as an App Link / Universal Link.
+     */
+    public function getQrUrlAttribute(): ?string
+    {
+        if (! $this->qr_code_uid) {
+            return null;
+        }
+
+        return rtrim((string) config('app.frontend_url'), '/')
+            . '/assets/scan/'
+            . rawurlencode($this->qr_code_uid);
     }
 }

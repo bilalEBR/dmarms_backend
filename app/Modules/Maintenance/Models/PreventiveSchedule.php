@@ -19,6 +19,7 @@ class PreventiveSchedule extends Model
         'tenant_id',
         'plant_id',
         'asset_item_id',
+        'assigned_tech_id',
         'title',
         'frequency_type',
         'frequency_interval',
@@ -46,5 +47,10 @@ class PreventiveSchedule extends Model
     public function assetItem(): BelongsTo
     {
         return $this->belongsTo(AssetItem::class, 'asset_item_id');
+    }
+
+    public function assignedTech(): BelongsTo
+    {
+        return $this->belongsTo(\App\Modules\Auth\Models\User::class, 'assigned_tech_id');
     }
 }

@@ -17,7 +17,12 @@ class UserShiftSchedule extends Model
         'plant_id',
         'user_id',
         'shift_template_id',
+        'is_rest_day',
         'work_date',
+    ];
+
+    protected $casts = [
+        'is_rest_day' => 'boolean',
     ];
 
     public function user(): BelongsTo

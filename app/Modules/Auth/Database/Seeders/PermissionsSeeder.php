@@ -26,15 +26,17 @@ class PermissionsSeeder extends Seeder
             ]);
         }
 
+        // Prune permissions that were removed from the catalog so stale rows
+        // cannot linger after a rename/replacement.
+        Permission::whereNotIn('name', $permissions)->delete();
+
         foreach (config('access.roles', []) as $roleName => $granted) {
             $role = Role::firstOrCreate([
                 'name' => $roleName,
                 'guard_name' => 'web',
             ]);
 
-            $names = $granted === '*' ? $permissions : $granted;
-
-            $role->syncPermissions($names);
+            $role->syncPermissions($granted);
         }
 
         app(PermissionRegistrar::class)->forgetCachedPermissions();

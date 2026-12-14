@@ -4,6 +4,7 @@ namespace App\Modules\Auth\Models;
 
 use Illuminate\Database\Eloquent\Model;
 use Illuminate\Database\Eloquent\Relations\BelongsTo;
+use Illuminate\Database\Eloquent\Relations\HasMany;
 use App\Foundation\Tenancy\TenantScoped;
 use App\Modules\Organization\Models\Tenant;
 use App\Modules\Organization\Models\Plant;
@@ -35,5 +36,15 @@ class ShiftTemplate extends Model
     public function plant(): BelongsTo
     {
         return $this->belongsTo(Plant::class, 'plant_id');
+    }
+
+    public function assignments(): HasMany
+    {
+        return $this->hasMany(UserShiftSchedule::class, 'shift_template_id');
+    }
+
+    public function groupSchedules(): HasMany
+    {
+        return $this->hasMany(GroupShiftSchedule::class, 'shift_template_id');
     }
 }

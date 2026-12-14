@@ -8,6 +8,7 @@ use App\Modules\Auth\Database\Seeders\AuthDatabaseSeeder;
 use App\Modules\Asset\Database\Seeders\AssetDatabaseSeeder;
 use App\Modules\Inventory\Database\Seeders\InventoryDatabaseSeeder;
 use App\Modules\Maintenance\Database\Seeders\MaintenanceDatabaseSeeder;
+use App\Modules\Maintenance\Database\Seeders\MaintenanceDemoSeeder;
 
 class DatabaseSeeder extends Seeder
 {
@@ -18,7 +19,8 @@ class DatabaseSeeder extends Seeder
             AuthDatabaseSeeder::class,
             AssetDatabaseSeeder::class,  
             InventoryDatabaseSeeder::class,
-            MaintenanceDatabaseSeeder::class 
+            MaintenanceDatabaseSeeder::class,
+            MaintenanceDemoSeeder::class,
         ]);
     }
 }

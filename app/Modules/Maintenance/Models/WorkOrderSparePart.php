@@ -19,6 +19,7 @@ class WorkOrderSparePart extends Model
         'tenant_id',
         'plant_id',
         'work_order_id',
+        'repair_log_id',
         'spare_part_id',
         'quantity_used',
         'unit_cost',
@@ -43,6 +44,11 @@ class WorkOrderSparePart extends Model
     public function workOrder(): BelongsTo
     {
         return $this->belongsTo(WorkOrder::class, 'work_order_id');
+    }
+
+    public function repairLog(): BelongsTo
+    {
+        return $this->belongsTo(RepairLog::class, 'repair_log_id');
     }
 
     public function sparePart(): BelongsTo

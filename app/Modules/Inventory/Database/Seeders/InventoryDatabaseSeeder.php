@@ -7,6 +7,7 @@ use App\Modules\Organization\Models\Tenant;
 use App\Modules\Organization\Models\Plant;
 use App\Modules\Auth\Models\User;
 use App\Modules\Inventory\Models\SparePart;
+use App\Modules\Inventory\Models\SparePartCategory;
 use App\Modules\Inventory\Models\StockTransaction;
 
 class InventoryDatabaseSeeder extends Seeder
@@ -17,13 +18,21 @@ class InventoryDatabaseSeeder extends Seeder
         $plant = Plant::first();
         $user = User::where('email', 'manager@habesha.et')->first();
 
+        $hydraulic = SparePartCategory::firstOrCreate(
+            ['tenant_id' => $tenant->id, 'plant_id' => $plant->id, 'name' => 'Hydraulic'],
+            ['description' => 'Hydraulic system spare parts', 'is_active' => true],
+        );
+        $electrical = SparePartCategory::firstOrCreate(
+            ['tenant_id' => $tenant->id, 'plant_id' => $plant->id, 'name' => 'Electrical'],
+            ['description' => 'Electrical and control spare parts', 'is_active' => true],
+        );
+
         // 1. Seed Spare Part 1: LOW STOCK (Triggers Forex Warning Alert!)
         $part1 = SparePart::create([
             'tenant_id' => $tenant->id,
             'plant_id' => $plant->id,
             'part_name' => 'Hydraulic Valve O-Ring Seal 50mm',
-            'part_number' => 'SP-HYD-9901',
-            'category' => 'Hydraulic',
+            'spare_part_category_id' => $hydraulic->id,
             'stock_quantity' => 2,            // 🔴 Low Stock (Threshold is 10)
             'minimum_stock_level' => 10,
             'unit_cost' => 450.00,
@@ -36,8 +45,7 @@ class InventoryDatabaseSeeder extends Seeder
             'tenant_id' => $tenant->id,
             'plant_id' => $plant->id,
             'part_name' => 'Siemens 55KW Motor Carbon Brushes',
-            'part_number' => 'SP-ELEC-4410',
-            'category' => 'Electrical',
+            'spare_part_category_id' => $electrical->id,
             'stock_quantity' => 25,           // 🟢 Healthy Stock
             'minimum_stock_level' => 5,
             'unit_cost' => 1200.00,
