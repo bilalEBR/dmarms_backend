@@ -9,6 +9,7 @@ use App\Modules\Asset\Models\AssetCategory;
 use App\Modules\Asset\Models\AssetItem;
 use App\Modules\Asset\Models\Subsystem;
 use App\Modules\Maintenance\Models\DowntimeRecord;
+use App\Modules\Maintenance\Models\FaultCategory;
 use App\Modules\Maintenance\Models\PreventiveSchedule;
 use App\Modules\Maintenance\Models\WorkOrder;
 use App\Modules\Organization\Models\Department;
@@ -16,6 +17,7 @@ use App\Modules\Organization\Models\Plant;
 use App\Modules\Organization\Services\SubscriptionQuotaService;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
+use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Str;
 use Illuminate\Validation\Rule;
 
@@ -146,10 +148,15 @@ class AssetController extends Controller
 
     private function resolveQrValue(string $qrCodeUid): JsonResponse
     {
-        $qrCodeUid = $this->normaliseQrUid($qrCodeUid);
+        $rawInput = trim($qrCodeUid);
+        $normalized = $this->normaliseQrUid($qrCodeUid);
 
         $asset = AssetItem::with(['category', 'plant', 'department', 'subsystems'])
-            ->where('qr_code_uid', $qrCodeUid)
+            ->where(function ($query) use ($normalized, $rawInput) {
+                $query->where('qr_code_uid', $normalized)
+                    ->orWhere('serial_number', $rawInput)
+                    ->orWhere('serial_number', $normalized);
+            })
             ->first();
 
         if (! $asset) {
@@ -166,14 +173,15 @@ class AssetController extends Controller
     }
 
     /**
-     * Last five repair logs selected by the Technical Manager for this asset.
-     * Deliberately excludes feedback, labor hours, and repair summaries.
+     * Repair logs selected by the Technical Manager for this asset's permanent history.
+     * Supports server-side pagination, search, fault_category_id, date_from, and date_to filters.
      */
-    public function maintenanceHistory(int $id): JsonResponse
+    public function maintenanceHistory(Request $request, int $id): JsonResponse
     {
         $asset = AssetItem::findOrFail($id);
 
-        $workOrders = WorkOrder::with([
+        $baseQuery = WorkOrder::with([
+            'faultCategory',
             'selectedRepairLog.technician',
             'selectedRepairLog.photos',
             'selectedRepairLog.steps.photos',
@@ -182,71 +190,135 @@ class AssetController extends Controller
             ->where('asset_item_id', $asset->id)
             ->whereNotNull('selected_repair_log_id')
             ->orderByDesc('closed_at')
-            ->orderByDesc('id')
-            ->limit(5)
-            ->get();
+            ->orderByDesc('id');
 
-        $history = $workOrders
-            ->map(function (WorkOrder $workOrder) {
-                $log = $workOrder->selectedRepairLog;
+        $faultCategories = FaultCategory::orderBy('name')
+            ->get(['id', 'name'])
+            ->map(fn ($cat) => ['id' => $cat->id, 'name' => $cat->name])
+            ->values()
+            ->all();
 
-                if (! $log) {
-                    return null;
-                }
+        $query = clone $baseQuery;
 
-                return [
-                    'repair_log_id' => $log->id,
-                    'work_order_id' => $workOrder->id,
-                    'work_order_number' => $workOrder->work_order_number,
-                    'repair_date' => $log->submitted_at ?? $log->created_at,
-                    'technician_name' => $log->technician?->name,
-                    'photos' => $log->photos
-                        ->map(fn ($photo) => [
-                            'id' => $photo->id,
-                            'photo_url' => $photo->photo_url,
-                            'caption' => $photo->caption,
-                        ])
-                        ->values()
-                        ->all(),
-                    'steps' => $log->steps
-                        ->map(fn ($step) => [
-                            'step_number' => $step->step_number,
-                            'description' => $step->description,
-                            'photos' => $step->photos
-                                ->map(fn ($photo) => [
-                                    'id' => $photo->id,
-                                    'photo_url' => $photo->photo_url,
-                                    'caption' => $photo->caption,
-                                ])
-                                ->values()
-                                ->all(),
-                        ])
-                        ->values()
-                        ->all(),
-                    'spare_parts' => $log->usedSpareParts
-                        ->map(fn ($part) => [
-                            'spare_part_id' => $part->spare_part_id,
-                            'part_name' => $part->sparePart?->part_name,
-                            'quantity_used' => $part->quantity_used,
-                        ])
-                        ->values()
-                        ->all(),
-                ];
-            })
-            ->filter()
-            ->values();
+        if ($search = trim((string) $request->query('search', ''))) {
+            $like = "%{$search}%";
+            $query->where(function ($builder) use ($like) {
+                $builder->where('work_order_number', 'like', $like)
+                    ->orWhere('issue_description', 'like', $like)
+                    ->orWhereHas('faultCategory', fn ($fc) => $fc->where('name', 'like', $like))
+                    ->orWhereHas('selectedRepairLog', function ($log) use ($like) {
+                        $log->where('repair_action_summary', 'like', $like)
+                            ->orWhereHas('technician', fn ($t) => $t->where('name', 'like', $like))
+                            ->orWhereHas('steps', fn ($s) => $s->where('description', 'like', $like));
+                    });
+            });
+        }
+
+        if ($request->filled('fault_category_id') && $request->query('fault_category_id') !== 'all') {
+            $query->where('fault_category_id', $request->integer('fault_category_id'));
+        }
+
+        if ($dateFrom = trim((string) $request->query('date_from', ''))) {
+            $query->whereHas('selectedRepairLog', function ($log) use ($dateFrom) {
+                $log->whereDate(DB::raw('COALESCE(submitted_at, created_at)'), '>=', $dateFrom);
+            });
+        }
+
+        if ($dateTo = trim((string) $request->query('date_to', ''))) {
+            $query->whereHas('selectedRepairLog', function ($log) use ($dateTo) {
+                $log->whereDate(DB::raw('COALESCE(submitted_at, created_at)'), '<=', $dateTo);
+            });
+        }
+
+        $mapEntry = function (WorkOrder $workOrder) {
+            $log = $workOrder->selectedRepairLog;
+
+            if (! $log) {
+                return null;
+            }
+
+            return [
+                'repair_log_id' => $log->id,
+                'work_order_id' => $workOrder->id,
+                'work_order_number' => $workOrder->work_order_number,
+                'fault_category' => $workOrder->faultCategory?->name,
+                'issue_description' => $workOrder->issue_description,
+                'repair_action_summary' => $log->repair_action_summary,
+                'repair_date' => $log->submitted_at ?? $log->created_at,
+                'technician_name' => $log->technician?->name,
+                'photos' => $log->photos
+                    ->map(fn ($photo) => [
+                        'id' => $photo->id,
+                        'photo_url' => $photo->photo_url,
+                        'caption' => $photo->caption,
+                    ])
+                    ->values()
+                    ->all(),
+                'steps' => $log->steps
+                    ->map(fn ($step) => [
+                        'step_number' => $step->step_number,
+                        'description' => $step->description,
+                        'photos' => $step->photos
+                            ->map(fn ($photo) => [
+                                'id' => $photo->id,
+                                'photo_url' => $photo->photo_url,
+                                'caption' => $photo->caption,
+                            ])
+                            ->values()
+                            ->all(),
+                    ])
+                    ->values()
+                    ->all(),
+                'spare_parts' => $log->usedSpareParts
+                    ->map(fn ($part) => [
+                        'spare_part_id' => $part->spare_part_id,
+                        'part_name' => $part->sparePart?->part_name,
+                        'quantity_used' => $part->quantity_used,
+                    ])
+                    ->values()
+                    ->all(),
+            ];
+        };
+
+        $assetPayload = [
+            'id' => $asset->id,
+            'name' => $asset->name,
+            'status' => $asset->status,
+            'qr_code_uid' => $asset->qr_code_uid,
+            'qr_url' => $asset->qr_url,
+        ];
+
+        if ($request->has('page') || $request->has('per_page') || $request->boolean('paginate')) {
+            $perPage = max(1, min((int) $request->query('per_page', 10), 100));
+            $paginated = $query->paginate($perPage);
+            $history = collect($paginated->items())->map($mapEntry)->filter()->values();
+
+            return response()->json([
+                'status' => 'success',
+                'data' => [
+                    'asset' => $assetPayload,
+                    'history' => $history,
+                    'fault_categories' => $faultCategories,
+                ],
+                'meta' => [
+                    'current_page' => $paginated->currentPage(),
+                    'last_page' => $paginated->lastPage(),
+                    'per_page' => $paginated->perPage(),
+                    'total' => $paginated->total(),
+                    'from' => $paginated->firstItem(),
+                    'to' => $paginated->lastItem(),
+                ],
+            ]);
+        }
+
+        $history = $query->limit(5)->get()->map($mapEntry)->filter()->values();
 
         return response()->json([
             'status' => 'success',
             'data' => [
-                'asset' => [
-                    'id' => $asset->id,
-                    'name' => $asset->name,
-                    'status' => $asset->status,
-                    'qr_code_uid' => $asset->qr_code_uid,
-                    'qr_url' => $asset->qr_url,
-                ],
+                'asset' => $assetPayload,
                 'history' => $history,
+                'fault_categories' => $faultCategories,
             ],
         ]);
     }
