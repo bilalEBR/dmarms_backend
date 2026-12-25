@@ -28,7 +28,11 @@ class AuthController extends Controller
             'password' => 'required',
         ]);
 
-        $user = User::with(['tenant', 'plant', 'roles'])->where('email', $request->email)->first();
+        $user = User::with([
+            'tenant' => fn ($q) => $q->withTrashed(),
+            'plant',
+            'roles',
+        ])->where('email', $request->email)->first();
 
         if (!$user || !Hash::check($request->password, $user->password)) {
             throw ValidationException::withMessages([
@@ -41,6 +45,40 @@ class AuthController extends Controller
                 'status' => 'error',
                 'message' => 'Your user account is deactivated. Please contact your administrator.'
             ], 403);
+        }
+
+        if (! $user->hasRole('Super Admin')) {
+            if ($user->tenant_id) {
+                $tenant = $user->tenant;
+                if (! $tenant || (method_exists($tenant, 'trashed') && $tenant->trashed())) {
+                    return response()->json([
+                        'status' => 'error',
+                        'message' => 'Your company has been deleted. Please contact the platform administrator.',
+                    ], 403);
+                }
+                if (! $tenant->is_active) {
+                    return response()->json([
+                        'status' => 'error',
+                        'message' => 'Your company is deactivated. Please contact the platform administrator.',
+                    ], 403);
+                }
+            }
+
+            if ($user->plant_id) {
+                $plant = $user->plant;
+                if (! $plant || (method_exists($plant, 'trashed') && $plant->trashed())) {
+                    return response()->json([
+                        'status' => 'error',
+                        'message' => 'Your plant has been deleted. Please contact your company manager.',
+                    ], 403);
+                }
+                if (! $plant->is_active) {
+                    return response()->json([
+                        'status' => 'error',
+                        'message' => 'Your plant is deactivated. Please contact your company manager.',
+                    ], 403);
+                }
+            }
         }
 
         // Generate Sanctum Bearer Token
