@@ -5,6 +5,7 @@ use App\Modules\Maintenance\Controllers\FaultCategoryController;
 use App\Modules\Maintenance\Controllers\MaintenanceUploadController;
 use App\Modules\Maintenance\Controllers\PreventiveScheduleController;
 use App\Modules\Maintenance\Controllers\RepairLogController;
+use App\Modules\Maintenance\Controllers\ResponseIntervalController;
 use App\Modules\Maintenance\Controllers\WorkOrderController;
 use Illuminate\Support\Facades\Route;
 
@@ -105,6 +106,13 @@ Route::middleware('auth:sanctum')->group(function () {
         ->middleware('permission:downtime.view');
     Route::post('/downtime', [DowntimeController::class, 'store'])
         ->middleware('permission:downtime.report');
+
+    // Response Interval tracking (strictly Plant Manager & Technical Manager; plant-scoped)
+    Route::middleware('role:Plant Manager|Technical Manager')->group(function () {
+        Route::get('/downtime/response-intervals', [ResponseIntervalController::class, 'index']);
+        Route::get('/work-orders/{id}/response-interval', [ResponseIntervalController::class, 'show'])
+            ->whereNumber('id');
+    });
 
     // Preventive maintenance (PM schedules)
     Route::get('/preventive-schedules', [PreventiveScheduleController::class, 'index'])
