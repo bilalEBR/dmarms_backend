@@ -3,6 +3,7 @@
 namespace App\Modules\Inventory\Models;
 
 use Illuminate\Database\Eloquent\Model;
+use Illuminate\Database\Eloquent\SoftDeletes;
 use Illuminate\Database\Eloquent\Relations\BelongsTo;
 use Illuminate\Database\Eloquent\Relations\HasMany;
 use App\Modules\Organization\Models\Tenant;
@@ -11,7 +12,7 @@ use App\Foundation\Tenancy\TenantScoped;
 
 class SparePart extends Model
 {
-    use TenantScoped;
+    use TenantScoped, SoftDeletes;
 
     protected $table = 'inv_spare_parts';
 

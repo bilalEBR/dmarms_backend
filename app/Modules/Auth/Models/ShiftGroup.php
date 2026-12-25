@@ -3,6 +3,7 @@
 namespace App\Modules\Auth\Models;
 
 use Illuminate\Database\Eloquent\Model;
+use Illuminate\Database\Eloquent\SoftDeletes;
 use Illuminate\Database\Eloquent\Relations\BelongsTo;
 use Illuminate\Database\Eloquent\Relations\HasMany;
 use App\Foundation\Tenancy\TenantScoped;
@@ -11,7 +12,7 @@ use App\Modules\Organization\Models\Plant;
 
 class ShiftGroup extends Model
 {
-    use TenantScoped;
+    use TenantScoped, SoftDeletes;
 
     protected $table = 'auth_shift_groups';
 
