@@ -13,8 +13,10 @@ return new class extends Migration
             $table->foreignId('city_id')->constrained('org_cities')->cascadeOnDelete();
             $table->string('company_name');
             $table->string('industry_type');
+            $table->string('logo_path')->nullable();
             $table->boolean('is_active')->default(true);
             $table->timestamps();
+            $table->softDeletes();
         });
     }
 

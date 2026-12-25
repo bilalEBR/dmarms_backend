@@ -19,6 +19,7 @@ return new class extends Migration
             $table->string('color', 30)->default('#3b82f6');
             $table->boolean('is_active')->default(true);
             $table->timestamps();
+            $table->softDeletes();
 
             $table->unique(['plant_id', 'name']);
         });
@@ -36,9 +37,12 @@ return new class extends Migration
             
             $table->date('schedule_date');
             $table->boolean('is_rest_day')->default(false);
+            $table->dateTime('effective_from')->nullable();
+            $table->dateTime('effective_to')->nullable();
             $table->timestamps();
 
-            $table->unique(['shift_group_id', 'schedule_date']);
+            $table->index(['shift_group_id', 'schedule_date'], 'idx_group_sched_group_date');
+            $table->index(['plant_id', 'schedule_date', 'effective_to'], 'idx_group_sched_active');
         });
     }
 
