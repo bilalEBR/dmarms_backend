@@ -179,6 +179,7 @@ class PlantController extends Controller
     {
         $plant = Plant::findOrFail($id);
         $plant->update(['is_active' => false]);
+        $plant->delete();
         $plant->load(['tenant', 'city', 'managers'])->loadCount('departments');
 
         return response()->json(['status' => 'success', 'data' => $plant]);

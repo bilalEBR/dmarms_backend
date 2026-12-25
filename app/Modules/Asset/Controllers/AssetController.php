@@ -494,33 +494,13 @@ class AssetController extends Controller
     public function destroy(int $id): JsonResponse
     {
         $asset = AssetItem::findOrFail($id);
-
-        $workOrders = WorkOrder::where('asset_item_id', $asset->id)->count();
-        $downtime = DowntimeRecord::where('asset_item_id', $asset->id)->count();
-        $schedules = PreventiveSchedule::where('asset_item_id', $asset->id)->count();
-        $subsystems = Subsystem::where('asset_item_id', $asset->id)->count();
-
-        if ($workOrders > 0 || $downtime > 0 || $schedules > 0 || $subsystems > 0) {
-            $message = sprintf(
-                '%s has maintenance history (%d work orders, %d downtime records, %d PM schedules, %d subsystems) and cannot be deleted.',
-                $asset->name,
-                $workOrders,
-                $downtime,
-                $schedules,
-                $subsystems,
-            );
-
-            return response()->json([
-                'status' => 'error',
-                'message' => $message,
-                'errors' => ['asset' => [$message]],
-            ], 409);
-        }
-
-        $this->images->delete($asset->image_path);
         $asset->delete();
 
-        return response()->json(['status' => 'success', 'data' => null]);
+        return response()->json([
+            'status' => 'success',
+            'message' => "{$asset->name} moved to Recycle Bin.",
+            'data' => null,
+        ]);
     }
 
     public function uploadImage(Request $request, int $id): JsonResponse

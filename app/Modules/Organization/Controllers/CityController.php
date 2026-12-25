@@ -105,33 +105,12 @@ class CityController extends Controller
     public function destroy(int $id): JsonResponse
     {
         $city = City::findOrFail($id);
-
-        $companies = $city->tenants()->count();
-        $plants = $city->plants()->count();
-
-        // The FK constraints cascade, so an unguarded delete would wipe
-        // every company and plant in this city.
-        if ($companies > 0 || $plants > 0) {
-            $message = sprintf(
-                '%s is still assigned to %s %s and %s %s. Reassign them before deleting.',
-                $city->name,
-                $companies,
-                Str::plural('company', $companies),
-                $plants,
-                Str::plural('plant', $plants),
-            );
-
-            return response()->json([
-                'status' => 'error',
-                'message' => $message,
-                'errors' => [
-                    'city' => [$message],
-                ],
-            ], 409);
-        }
-
         $city->delete();
 
-        return response()->json(['status' => 'success', 'data' => null]);
+        return response()->json([
+            'status' => 'success',
+            'message' => "{$city->name} moved to Recycle Bin.",
+            'data' => null,
+        ]);
     }
 }

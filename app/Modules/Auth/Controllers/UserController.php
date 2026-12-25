@@ -612,4 +612,26 @@ class UserController extends Controller
             ], 422));
         }
     }
+
+    /**
+     * Soft-delete a user into the Recycle Bin and revoke active tokens.
+     */
+    public function destroy(Request $request, User $user): JsonResponse
+    {
+        if ((int) $request->user()->id === (int) $user->id) {
+            return response()->json([
+                'status' => 'error',
+                'message' => 'You cannot delete your own account.',
+            ], 422);
+        }
+
+        $user->tokens()->delete();
+        $user->update(['is_active' => false]);
+        $user->delete();
+
+        return response()->json([
+            'status' => 'success',
+            'message' => "{$user->name} moved to Recycle Bin.",
+        ]);
+    }
 }

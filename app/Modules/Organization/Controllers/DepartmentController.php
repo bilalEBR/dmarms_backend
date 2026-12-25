@@ -135,34 +135,13 @@ class DepartmentController extends Controller
     public function destroy(int $id): JsonResponse
     {
         $department = Department::findOrFail($id);
-
-        $users = User::where('department_id', $department->id)->count();
-        $assets = AssetItem::where('department_id', $department->id)->count();
-        $workOrders = WorkOrder::where('department_id', $department->id)->count();
-
-        // Assignments drive team structure and reporting, so deleting a
-        // department that is still in use would silently erase that context.
-        if ($users > 0 || $assets > 0 || $workOrders > 0) {
-            $message = sprintf(
-                '%s is still assigned to %s, %s, and %s. Reassign them before deleting.',
-                $department->department_name,
-                $users . ' ' . Str::plural('user', $users),
-                $assets . ' ' . Str::plural('asset', $assets),
-                $workOrders . ' ' . Str::plural('work order', $workOrders),
-            );
-
-            return response()->json([
-                'status' => 'error',
-                'message' => $message,
-                'errors' => [
-                    'department' => [$message],
-                ],
-            ], 409);
-        }
-
         $department->delete();
 
-        return response()->json(['status' => 'success', 'data' => null]);
+        return response()->json([
+            'status' => 'success',
+            'message' => "{$department->department_name} moved to Recycle Bin.",
+            'data' => null,
+        ]);
     }
 
     /**

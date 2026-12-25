@@ -141,27 +141,13 @@ class AssetCategoryController extends Controller
     public function destroy(int $id): JsonResponse
     {
         $category = AssetCategory::findOrFail($id);
-
-        // Categories are tenant-wide, but a plant-scoped manager only sees
-        // their own assets. Count without the data scope so deleting a
-        // category can never cascade assets in another plant.
-        $assets = AssetItem::withoutGlobalScope('tenant_scope')
-            ->where('asset_category_id', $category->id)
-            ->count();
-
-        if ($assets > 0) {
-            $message = "{$category->name} is still used by {$assets} asset(s). Reassign them before deleting.";
-
-            return response()->json([
-                'status' => 'error',
-                'message' => $message,
-                'errors' => ['category' => [$message]],
-            ], 409);
-        }
-
         $category->delete();
 
-        return response()->json(['status' => 'success', 'data' => null]);
+        return response()->json([
+            'status' => 'success',
+            'message' => "{$category->name} moved to Recycle Bin.",
+            'data' => null,
+        ]);
     }
 
     private function scope(): DataScope
