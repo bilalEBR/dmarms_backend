@@ -24,6 +24,7 @@ return Application::configure(basePath: dirname(__DIR__))
         ]);
 
         $middleware->api(append: [
+            \Illuminate\Routing\Middleware\ThrottleRequests::class.':api',
             \App\Foundation\Tenancy\ResolveDataScope::class,
         ]);
     })
