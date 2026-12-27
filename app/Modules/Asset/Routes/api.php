@@ -47,6 +47,7 @@ Route::middleware('auth:sanctum')->group(function () {
 
     // Asset images (multipart)
     Route::post('/items/{id}/image', [AssetController::class, 'uploadImage'])
+        ->middleware('throttle:uploads')
         ->whereNumber('id')
         ->middleware('permission:assets.update');
 

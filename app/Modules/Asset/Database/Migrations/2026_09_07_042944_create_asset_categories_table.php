@@ -15,6 +15,7 @@ return new class extends Migration
             $table->string('description')->nullable();
             $table->boolean('is_active')->default(true); // 🟢 Approved
             $table->timestamps();
+            $table->softDeletes();
         });
     }
 

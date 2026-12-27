@@ -25,6 +25,7 @@ return new class extends Migration
             $table->integer('lead_time_months')->default(6);
 
             $table->timestamps();
+            $table->softDeletes();
         });
     }
 

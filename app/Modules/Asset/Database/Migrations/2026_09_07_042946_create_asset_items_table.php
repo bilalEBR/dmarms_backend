@@ -28,6 +28,7 @@ return new class extends Migration
             $table->decimal('purchase_cost', 12, 2)->nullable();
             $table->string('image_path')->nullable(); // 🟢 Approved
             $table->timestamps();
+            $table->softDeletes();
         });
     }
 

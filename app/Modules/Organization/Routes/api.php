@@ -98,7 +98,7 @@ Route::middleware('auth:sanctum')->group(function () {
     });
 
     // Company logo management — Super Admin (any company) or Company Manager (own company)
-    Route::post('/tenants/{id}/logo', [TenantController::class, 'updateLogo'])->whereNumber('id');
+    Route::post('/tenants/{id}/logo', [TenantController::class, 'updateLogo'])->whereNumber('id')->middleware('throttle:uploads');
     Route::delete('/tenants/{id}/logo', [TenantController::class, 'deleteLogo'])->whereNumber('id');
 
     // Company subscriptions & quota management
@@ -119,8 +119,8 @@ Route::middleware('auth:sanctum')->group(function () {
     Route::prefix('trash')->group(function () {
         Route::get('/summary', [TrashController::class, 'summary']);
         Route::get('/{category}', [TrashController::class, 'index']);
-        Route::post('/{category}/{id}/restore', [TrashController::class, 'restore'])->whereNumber('id');
+        Route::post('/{category}/{id}/restore', [TrashController::class, 'restore'])->whereNumber('id')->middleware('throttle:destructive');
         Route::get('/{category}/{id}/impact', [TrashController::class, 'impact'])->whereNumber('id');
-        Route::delete('/{category}/{id}/force', [TrashController::class, 'forceDelete'])->whereNumber('id');
+        Route::delete('/{category}/{id}/force', [TrashController::class, 'forceDelete'])->whereNumber('id')->middleware('throttle:destructive');
     });
 });

@@ -11,9 +11,9 @@ use App\Modules\Auth\Controllers\ShiftGroupController;
 use App\Modules\Auth\Controllers\GroupShiftScheduleController;
 
 // Public Auth Endpoints
-Route::post('/login', [AuthController::class, 'login']);
-Route::post('/forgot-password', [AuthController::class, 'forgotPassword']);
-Route::post('/reset-password', [AuthController::class, 'resetPassword']);
+Route::post('/login', [AuthController::class, 'login'])->middleware('throttle:auth-login');
+Route::post('/forgot-password', [AuthController::class, 'forgotPassword'])->middleware('throttle:auth-password');
+Route::post('/reset-password', [AuthController::class, 'resetPassword'])->middleware('throttle:auth-password');
 
 // CORS-enabled public storage proxy for Flutter Web / mobile clients
 Route::get('/media/{path}', function (string $path) {

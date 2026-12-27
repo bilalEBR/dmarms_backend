@@ -20,6 +20,7 @@ return new class extends Migration
             $table->boolean('is_active')->default(true);
             $table->foreignId('created_by')->nullable()->constrained('auth_users')->nullOnDelete();
             $table->timestamps();
+            $table->softDeletes();
         });
 
         Schema::table('org_tenant_subscriptions', function (Blueprint $table) {

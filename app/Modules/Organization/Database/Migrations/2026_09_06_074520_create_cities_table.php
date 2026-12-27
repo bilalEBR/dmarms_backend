@@ -11,8 +11,10 @@ return new class extends Migration
         Schema::create('org_cities', function (Blueprint $table) {
             $table->id();
             $table->string('name');
+            $table->string('region')->nullable();
             $table->string('country')->default('Ethiopia');
             $table->timestamps();
+            $table->softDeletes();
         });
     }
 
