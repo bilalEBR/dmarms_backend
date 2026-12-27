@@ -371,32 +371,13 @@ class SparePartController extends Controller
     public function destroy(int $id): JsonResponse
     {
         $part = SparePart::findOrFail($id);
-
-        $transactions = StockTransaction::withoutGlobalScope('tenant_scope')
-            ->where('spare_part_id', $part->id)
-            ->count();
-        $requests = PurchaseRequest::withoutGlobalScope('tenant_scope')
-            ->where('spare_part_id', $part->id)
-            ->count();
-
-        if ($transactions > 0 || $requests > 0) {
-            $message = sprintf(
-                '%s has history (%d stock movements, %d purchase requests) and cannot be deleted.',
-                $part->part_name,
-                $transactions,
-                $requests,
-            );
-
-            return response()->json([
-                'status' => 'error',
-                'message' => $message,
-                'errors' => ['spare_part' => [$message]],
-            ], 409);
-        }
-
         $part->delete();
 
-        return response()->json(['status' => 'success', 'data' => null]);
+        return response()->json([
+            'status' => 'success',
+            'message' => "{$part->part_name} moved to Recycle Bin.",
+            'data' => null,
+        ]);
     }
 
     private function scope(): DataScope

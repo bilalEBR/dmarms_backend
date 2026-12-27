@@ -3,6 +3,7 @@
 namespace App\Modules\Asset\Models;
 
 use Illuminate\Database\Eloquent\Model;
+use Illuminate\Database\Eloquent\SoftDeletes;
 use Illuminate\Database\Eloquent\Relations\BelongsTo;
 use Illuminate\Database\Eloquent\Relations\HasMany;
 use App\Modules\Organization\Models\Tenant;
@@ -13,7 +14,7 @@ use App\Foundation\Uploads\HasPublicImage;
 
 class AssetItem extends Model
 {
-    use TenantScoped, HasPublicImage;
+    use TenantScoped, HasPublicImage, SoftDeletes;
 
     protected $table = 'asset_items';
 

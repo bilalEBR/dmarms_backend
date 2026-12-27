@@ -138,23 +138,13 @@ class FaultCategoryController extends Controller
     public function destroy(int $id): JsonResponse
     {
         $category = FaultCategory::findOrFail($id);
-        $workOrders = $category->workOrders()
-            ->withoutGlobalScope('tenant_scope')
-            ->count();
-
-        if ($workOrders > 0) {
-            $message = "{$category->name} is still used by {$workOrders} work order(s). Deactivate it instead.";
-
-            return response()->json([
-                'status' => 'error',
-                'message' => $message,
-                'errors' => ['fault_category' => [$message]],
-            ], 409);
-        }
-
         $category->delete();
 
-        return response()->json(['status' => 'success', 'data' => null]);
+        return response()->json([
+            'status' => 'success',
+            'message' => "{$category->name} moved to Recycle Bin.",
+            'data' => null,
+        ]);
     }
 
     /**

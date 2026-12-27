@@ -158,6 +158,7 @@ class TenantController extends Controller
     {
         $tenant = Tenant::findOrFail($id);
         $tenant->update(['is_active' => false]);
+        $tenant->delete();
         $tenant->load('city')->loadCount(['plants', 'departments', 'managers']);
 
         return response()->json(['status' => 'success', 'data' => $tenant]);
