@@ -134,4 +134,13 @@ Route::middleware('auth:sanctum')->group(function () {
     Route::post('/preventive-schedules/{id}/generate-work-order', [PreventiveScheduleController::class, 'generateWorkOrder'])
         ->whereNumber('id')
         ->middleware(['permission:work_orders.create', 'role:Technical Manager']);
+    Route::post('/preventive-schedules/{id}/rollback-work-order', [PreventiveScheduleController::class, 'rollbackWorkOrder'])
+        ->whereNumber('id')
+        ->middleware(['permission:work_orders.create', 'role:Technical Manager']);
+    Route::post('/preventive-schedules/{id}/reassign-work-order', [PreventiveScheduleController::class, 'reassignWorkOrder'])
+        ->whereNumber('id')
+        ->middleware(['permission:work_orders.create', 'role:Technical Manager']);
+    Route::post('/preventive-schedules/{id}/start-due', [PreventiveScheduleController::class, 'startDueWorkOrder'])
+        ->whereNumber('id')
+        ->middleware('role:Technician');
 });

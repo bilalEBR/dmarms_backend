@@ -167,16 +167,20 @@ class WorkOrderPresenter
             )
         );
 
+        $isPreventive = $workOrder->type === 'Preventive_Scheduled'
+            || $workOrder->source === WorkOrder::SOURCE_PM;
+
         return [
             'accept' => $isTechnician && $isAssignedTech && $workOrder->status === WorkOrder::STATUS_PENDING,
             'start' => $isTechnician && $isAssignedTech && in_array($workOrder->status, [
                 WorkOrder::STATUS_ASSIGNED,
                 WorkOrder::STATUS_REOPENED,
             ], true),
-            'handover' => $isTechnician && $isAssignedTech && $workOrder->status === WorkOrder::STATUS_IN_PROGRESS,
+            'handover' => ! $isPreventive && $isTechnician && $isAssignedTech && $workOrder->status === WorkOrder::STATUS_IN_PROGRESS,
             'shift_handoff' => $isTechnician && $isAssignedTech && $workOrder->status === WorkOrder::STATUS_IN_PROGRESS,
             'submit_log' => $canSubmitLog,
-            'verify_production' => $user->can('repair_logs.verify')
+            'verify_production' => ! $isPreventive
+                && $user->can('repair_logs.verify')
                 && in_array($workOrder->status, [
                     WorkOrder::STATUS_HANDOVER,
                     WorkOrder::STATUS_READY_FOR_VERIFICATION,
@@ -185,7 +189,7 @@ class WorkOrderPresenter
             'review_technical' => $isTechnicalManager
                 && $latestIsReviewable
                 && $latestLog?->technical_review_status === RepairLog::REVIEW_PENDING
-                && $workOrder->production_verification_status === WorkOrder::PRODUCTION_APPROVED,
+                && ($isPreventive || $workOrder->production_verification_status === WorkOrder::PRODUCTION_APPROVED),
             'reopen' => $isTechnicalManager && in_array($workOrder->status, [
                 WorkOrder::STATUS_COMPLETED,
                 WorkOrder::STATUS_REJECTED,
@@ -204,7 +208,11 @@ class WorkOrderPresenter
                 && $workOrder->status === WorkOrder::STATUS_PENDING
                 && $workOrder->assigned_tech_id === null
                 && empty($workOrder->shift_handoffs),
-            'feedback' => $isTechnician || $isTechnicalManager,
+            'feedback' => ($isTechnician || $isTechnicalManager)
+                && ! in_array($workOrder->status, [
+                    WorkOrder::STATUS_COMPLETED,
+                    WorkOrder::STATUS_REJECTED,
+                ], true),
             'view_log_details' => $isTechnician || $isTechnicalManager,
         ];
     }

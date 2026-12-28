@@ -224,8 +224,18 @@ class WorkOrderWorkflowService
         return $fresh;
     }
 
+    public function isPreventive(WorkOrder $workOrder): bool
+    {
+        return $workOrder->type === 'Preventive_Scheduled'
+            || $workOrder->source === WorkOrder::SOURCE_PM;
+    }
+
     public function productionApprove(WorkOrder $workOrder, User $actor): WorkOrder
     {
+        if ($this->isPreventive($workOrder)) {
+            $this->fail('Preventive work orders do not require operator verification. Technical Manager approval closes them directly.');
+        }
+
         if (! in_array($workOrder->status, [
             WorkOrder::STATUS_HANDOVER,
             WorkOrder::STATUS_READY_FOR_VERIFICATION,
@@ -263,6 +273,10 @@ class WorkOrderWorkflowService
 
     public function productionReject(WorkOrder $workOrder, User $actor, string $reason): WorkOrder
     {
+        if ($this->isPreventive($workOrder)) {
+            $this->fail('Preventive work orders do not require operator verification. Technical Manager approval closes them directly.');
+        }
+
         if (! in_array($workOrder->status, [
             WorkOrder::STATUS_HANDOVER,
             WorkOrder::STATUS_READY_FOR_VERIFICATION,
@@ -304,11 +318,13 @@ class WorkOrderWorkflowService
         }
 
         $log = $workOrder->repairLog()->first();
+        $productionSatisfied = $this->isPreventive($workOrder)
+            || $workOrder->production_verification_status === WorkOrder::PRODUCTION_APPROVED;
 
         if (
             $log
             && $log->technical_review_status === RepairLog::REVIEW_APPROVED
-            && $workOrder->production_verification_status === WorkOrder::PRODUCTION_APPROVED
+            && $productionSatisfied
         ) {
             $now = Carbon::now();
             $this->endDowntime($workOrder, $now, false);
