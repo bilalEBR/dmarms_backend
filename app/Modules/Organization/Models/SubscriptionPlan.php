@@ -17,6 +17,7 @@ class SubscriptionPlan extends Model
     protected $fillable = [
         'name',
         'description',
+        'price',
         'max_plants',
         'max_staff_per_plant',
         'max_roles_per_plant',
@@ -27,6 +28,7 @@ class SubscriptionPlan extends Model
     ];
 
     protected $casts = [
+        'price' => 'float',
         'max_plants' => 'integer',
         'max_staff_per_plant' => 'integer',
         'max_roles_per_plant' => 'integer',

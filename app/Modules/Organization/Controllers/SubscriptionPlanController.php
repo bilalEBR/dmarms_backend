@@ -146,6 +146,7 @@ class SubscriptionPlanController extends Controller
                 Rule::unique('org_subscription_plans', 'name')->ignore($ignoreId),
             ],
             'description' => ['nullable', 'string', 'max:500'],
+            'price' => ['nullable', 'numeric', 'min:0', 'max:999999999.99', 'regex:/^\d{1,9}(\.\d{1,2})?$/'],
             'max_plants' => ['nullable', 'integer', 'min:1', 'max:100000'],
             'max_staff_per_plant' => ['nullable', 'integer', 'min:1', 'max:100000'],
             'max_roles_per_plant' => ['nullable', 'integer', 'min:1', 'max:1000'],
