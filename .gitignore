@@ -23,3 +23,5 @@ Homestead.json
 Homestead.yaml
 Thumbs.db
 .aider*
+
+/storage/app/firebase-credentials.json
