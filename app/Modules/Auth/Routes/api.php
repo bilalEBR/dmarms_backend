@@ -2,6 +2,7 @@
 
 use Illuminate\Support\Facades\Route;
 use Illuminate\Support\Facades\Storage;
+use App\Foundation\Notifications\NotificationController;
 use App\Modules\Auth\Controllers\AuthController;
 use App\Modules\Auth\Controllers\RoleController;
 use App\Modules\Auth\Controllers\UserController;
@@ -42,6 +43,13 @@ Route::middleware('auth:sanctum')->group(function () {
 
     // Self-service schedule lookup: any authenticated user can read their own shift.
     Route::get('/me/shift', [UserShiftScheduleController::class, 'me']);
+
+    // Persistent Notifications & FCM Device Tokens (strictly scoped to caller's own user_id)
+    Route::get('/notifications', [NotificationController::class, 'index']);
+    Route::patch('/notifications/{eventId}/read', [NotificationController::class, 'markRead']);
+    Route::post('/notifications/read-all', [NotificationController::class, 'markAllRead']);
+    Route::post('/device-tokens', [NotificationController::class, 'storeDeviceToken']);
+    Route::delete('/device-tokens', [NotificationController::class, 'destroyDeviceToken']);
 
     // User Management
     Route::get('/users', [UserController::class, 'index'])

@@ -2,6 +2,7 @@
 
 namespace App\Modules\Inventory\Events;
 
+use App\Foundation\Notifications\NotificationDispatcher;
 use App\Modules\Auth\Models\User;
 use App\Modules\Inventory\Models\SparePart;
 use Illuminate\Broadcasting\InteractsWithSockets;
@@ -10,12 +11,14 @@ use Illuminate\Contracts\Broadcasting\ShouldBroadcastNow;
 use Illuminate\Foundation\Events\Dispatchable;
 use Illuminate\Queue\SerializesModels;
 use Illuminate\Support\Facades\DB;
+use Illuminate\Support\Str;
 use Throwable;
 
 class LowStockAlertBroadcast implements ShouldBroadcastNow
 {
     use Dispatchable, InteractsWithSockets, SerializesModels;
 
+    public string $eventId;
     public int $sparePartId;
     public string $partName;
     public bool $isImported;
@@ -31,6 +34,7 @@ class LowStockAlertBroadcast implements ShouldBroadcastNow
     {
         $part->loadMissing('plant:id,plant_name');
 
+        $this->eventId = (string) Str::uuid();
         $this->sparePartId = (int) $part->id;
         $this->partName = (string) $part->part_name;
         $this->isImported = (bool) $part->is_imported;
@@ -47,7 +51,31 @@ class LowStockAlertBroadcast implements ShouldBroadcastNow
     {
         DB::afterCommit(function () use ($part, $actor): void {
             try {
-                static::dispatch($part, $actor);
+                $event = new static($part, $actor);
+                event($event);
+
+                $recipients = User::withoutGlobalScopes()
+                    ->where('plant_id', $event->plantId)
+                    ->where('is_active', true)
+                    ->whereHas('roles', fn ($r) => $r->where('name', 'Store Officer'))
+                    ->pluck('id')
+                    ->all();
+
+                $outOfStock = $event->stockQuantity <= 0;
+                $sourceLabel = $event->isImported ? 'Imported' : 'Local';
+                NotificationDispatcher::dispatch(
+                    userIds: $recipients,
+                    category: 'inventory',
+                    title: $outOfStock ? 'Out of Stock Alert' : 'Minimum Stock Reached',
+                    message: "{$event->partName} ({$sourceLabel}) — Stock {$event->stockQuantity} / Buffer {$event->minimumStockLevel}",
+                    eventId: $event->eventId,
+                    tenantId: $event->tenantId,
+                    plantId: $event->plantId,
+                    action: 'low_stock',
+                    reference: "PART-{$event->sparePartId}",
+                    status: $outOfStock ? 'Out_Of_Stock' : 'Low_Stock',
+                    href: '/inventory/purchase-requests?tab=alerts',
+                );
             } catch (Throwable $e) {
                 report($e);
             }
@@ -76,6 +104,7 @@ class LowStockAlertBroadcast implements ShouldBroadcastNow
     public function broadcastWith(): array
     {
         return [
+            'event_id' => $this->eventId,
             'spare_part_id' => $this->sparePartId,
             'part_name' => $this->partName,
             'is_imported' => $this->isImported,

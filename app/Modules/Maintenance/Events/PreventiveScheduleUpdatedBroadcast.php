@@ -2,6 +2,7 @@
 
 namespace App\Modules\Maintenance\Events;
 
+use App\Foundation\Notifications\NotificationDispatcher;
 use App\Modules\Auth\Models\User;
 use App\Modules\Maintenance\Models\PreventiveSchedule;
 use Illuminate\Broadcasting\InteractsWithSockets;
@@ -10,12 +11,14 @@ use Illuminate\Contracts\Broadcasting\ShouldBroadcastNow;
 use Illuminate\Foundation\Events\Dispatchable;
 use Illuminate\Queue\SerializesModels;
 use Illuminate\Support\Facades\DB;
+use Illuminate\Support\Str;
 use Throwable;
 
 class PreventiveScheduleUpdatedBroadcast implements ShouldBroadcastNow
 {
     use Dispatchable, InteractsWithSockets, SerializesModels;
 
+    public string $eventId;
     public int $scheduleId;
     public string $title;
     public string $nextDueDate;
@@ -32,6 +35,7 @@ class PreventiveScheduleUpdatedBroadcast implements ShouldBroadcastNow
     {
         $schedule->loadMissing('assetItem:id,name');
 
+        $this->eventId = (string) Str::uuid();
         $this->scheduleId = (int) $schedule->id;
         $this->title = (string) $schedule->title;
         $this->nextDueDate = (string) $schedule->next_due_date;
@@ -49,7 +53,45 @@ class PreventiveScheduleUpdatedBroadcast implements ShouldBroadcastNow
     {
         DB::afterCommit(function () use ($schedule, $action, $actor): void {
             try {
-                static::dispatch($schedule, $action, $actor);
+                $event = new static($schedule, $action, $actor);
+                event($event);
+
+                $recipients = User::withoutGlobalScopes()
+                    ->where('plant_id', $event->plantId)
+                    ->where('is_active', true)
+                    ->where(function ($q) use ($event) {
+                        $q->whereHas('roles', fn ($r) => $r->where('name', 'Technical Manager'));
+                        if ($event->assignedTechId) {
+                            $q->orWhere('id', $event->assignedTechId);
+                        }
+                    })
+                    ->when($event->actorId, fn ($q) => $q->where('id', '!=', $event->actorId))
+                    ->pluck('id')
+                    ->all();
+
+                $title = match ($event->action) {
+                    'created' => 'New PM schedule created',
+                    'toggled' => $event->isActive ? 'PM schedule activated' : 'PM schedule paused',
+                    'deleted' => 'PM schedule removed',
+                    default => 'PM schedule updated',
+                };
+                $assetPart = $event->assetName ? " ({$event->assetName})" : '';
+                $actorPart = $event->actorName ? " by {$event->actorName}" : '';
+                $message = "{$title}: {$event->title}{$assetPart} (Due {$event->nextDueDate}){$actorPart}";
+
+                NotificationDispatcher::dispatch(
+                    userIds: $recipients,
+                    category: 'schedule',
+                    title: $title,
+                    message: $message,
+                    eventId: $event->eventId,
+                    tenantId: $event->tenantId,
+                    plantId: $event->plantId,
+                    action: $event->action,
+                    reference: "PM-{$event->scheduleId}",
+                    status: $event->isActive ? 'Active' : 'Paused',
+                    href: '/preventive-schedules',
+                );
             } catch (Throwable $e) {
                 report($e);
             }
@@ -83,6 +125,7 @@ class PreventiveScheduleUpdatedBroadcast implements ShouldBroadcastNow
     public function broadcastWith(): array
     {
         return [
+            'event_id' => $this->eventId,
             'schedule_id' => $this->scheduleId,
             'title' => $this->title,
             'next_due_date' => $this->nextDueDate,
