@@ -5,6 +5,7 @@ use App\Modules\Maintenance\Controllers\FaultCategoryController;
 use App\Modules\Maintenance\Controllers\MaintenanceUploadController;
 use App\Modules\Maintenance\Controllers\PreventiveScheduleController;
 use App\Modules\Maintenance\Controllers\RepairLogController;
+use App\Modules\Maintenance\Controllers\ResponseIntervalController;
 use App\Modules\Maintenance\Controllers\WorkOrderController;
 use Illuminate\Support\Facades\Route;
 
@@ -98,13 +99,20 @@ Route::middleware('auth:sanctum')->group(function () {
 
     // Photo uploads used by fault reports and repair logs
     Route::post('/uploads', [MaintenanceUploadController::class, 'store'])
-        ->middleware('permission:faults.report|repair_logs.attach_media');
+        ->middleware(['throttle:uploads', 'permission:faults.report|repair_logs.attach_media']);
 
     // Manual, non-breakdown downtime registration (power, quality, startup...)
     Route::get('/downtime', [DowntimeController::class, 'index'])
         ->middleware('permission:downtime.view');
     Route::post('/downtime', [DowntimeController::class, 'store'])
         ->middleware('permission:downtime.report');
+
+    // Response Interval tracking (strictly Plant Manager & Technical Manager; plant-scoped)
+    Route::middleware('role:Plant Manager|Technical Manager')->group(function () {
+        Route::get('/downtime/response-intervals', [ResponseIntervalController::class, 'index']);
+        Route::get('/work-orders/{id}/response-interval', [ResponseIntervalController::class, 'show'])
+            ->whereNumber('id');
+    });
 
     // Preventive maintenance (PM schedules)
     Route::get('/preventive-schedules', [PreventiveScheduleController::class, 'index'])
@@ -126,4 +134,13 @@ Route::middleware('auth:sanctum')->group(function () {
     Route::post('/preventive-schedules/{id}/generate-work-order', [PreventiveScheduleController::class, 'generateWorkOrder'])
         ->whereNumber('id')
         ->middleware(['permission:work_orders.create', 'role:Technical Manager']);
+    Route::post('/preventive-schedules/{id}/rollback-work-order', [PreventiveScheduleController::class, 'rollbackWorkOrder'])
+        ->whereNumber('id')
+        ->middleware(['permission:work_orders.create', 'role:Technical Manager']);
+    Route::post('/preventive-schedules/{id}/reassign-work-order', [PreventiveScheduleController::class, 'reassignWorkOrder'])
+        ->whereNumber('id')
+        ->middleware(['permission:work_orders.create', 'role:Technical Manager']);
+    Route::post('/preventive-schedules/{id}/start-due', [PreventiveScheduleController::class, 'startDueWorkOrder'])
+        ->whereNumber('id')
+        ->middleware('role:Technician');
 });

@@ -127,20 +127,12 @@ class SubscriptionPlanController extends Controller
 
     public function destroy(int $id): JsonResponse
     {
-        $plan = SubscriptionPlan::withCount('subscriptions')->findOrFail($id);
-
-        if ($plan->subscriptions_count > 0) {
-            return response()->json([
-                'status' => 'error',
-                'message' => "Cannot delete '{$plan->name}' because {$plan->subscriptions_count} company(s) are assigned to it. Reassign or unassign them first.",
-            ], 422);
-        }
-
+        $plan = SubscriptionPlan::findOrFail($id);
         $plan->delete();
 
         return response()->json([
             'status' => 'success',
-            'message' => "Subscription plan '{$plan->name}' deleted.",
+            'message' => "'{$plan->name}' moved to Recycle Bin.",
         ]);
     }
 
@@ -154,6 +146,7 @@ class SubscriptionPlanController extends Controller
                 Rule::unique('org_subscription_plans', 'name')->ignore($ignoreId),
             ],
             'description' => ['nullable', 'string', 'max:500'],
+            'price' => ['nullable', 'numeric', 'min:0', 'max:999999999.99', 'regex:/^\d{1,9}(\.\d{1,2})?$/'],
             'max_plants' => ['nullable', 'integer', 'min:1', 'max:100000'],
             'max_staff_per_plant' => ['nullable', 'integer', 'min:1', 'max:100000'],
             'max_roles_per_plant' => ['nullable', 'integer', 'min:1', 'max:1000'],

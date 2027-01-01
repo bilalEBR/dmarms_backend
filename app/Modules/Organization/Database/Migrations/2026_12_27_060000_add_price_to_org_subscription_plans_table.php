@@ -8,15 +8,15 @@ return new class extends Migration
 {
     public function up(): void
     {
-        Schema::table('auth_users', function (Blueprint $table) {
-            $table->string('avatar_path')->nullable()->after('phone_number');
+        Schema::table('org_subscription_plans', function (Blueprint $table) {
+            $table->decimal('price', 12, 2)->nullable()->after('description');
         });
     }
 
     public function down(): void
     {
-        Schema::table('auth_users', function (Blueprint $table) {
-            $table->dropColumn('avatar_path');
+        Schema::table('org_subscription_plans', function (Blueprint $table) {
+            $table->dropColumn('price');
         });
     }
 };

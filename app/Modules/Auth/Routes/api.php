@@ -1,6 +1,8 @@
 <?php
 
 use Illuminate\Support\Facades\Route;
+use Illuminate\Support\Facades\Storage;
+use App\Foundation\Notifications\NotificationController;
 use App\Modules\Auth\Controllers\AuthController;
 use App\Modules\Auth\Controllers\RoleController;
 use App\Modules\Auth\Controllers\UserController;
@@ -10,9 +12,26 @@ use App\Modules\Auth\Controllers\ShiftGroupController;
 use App\Modules\Auth\Controllers\GroupShiftScheduleController;
 
 // Public Auth Endpoints
-Route::post('/login', [AuthController::class, 'login']);
-Route::post('/forgot-password', [AuthController::class, 'forgotPassword']);
-Route::post('/reset-password', [AuthController::class, 'resetPassword']);
+Route::post('/login', [AuthController::class, 'login'])->middleware('throttle:auth-login');
+Route::post('/forgot-password', [AuthController::class, 'forgotPassword'])->middleware('throttle:auth-password');
+Route::post('/reset-password', [AuthController::class, 'resetPassword'])->middleware('throttle:auth-password');
+
+// CORS-enabled public storage proxy for Flutter Web / mobile clients
+Route::get('/media/{path}', function (string $path) {
+    $cleanPath = ltrim(str_replace('\\', '/', $path), '/');
+    if ($cleanPath === '' || str_contains($cleanPath, '..')) {
+        abort(404);
+    }
+
+    $disk = Storage::disk(config('uploads.disk', 'public'));
+    if (! $disk->exists($cleanPath)) {
+        abort(404);
+    }
+
+    return $disk->response($cleanPath, null, [
+        'Cache-Control' => 'public, max-age=86400',
+    ]);
+})->where('path', '.*');
 
 // Protected Auth Endpoints (Requires Sanctum Bearer Token)
 Route::middleware('auth:sanctum')->group(function () {
@@ -24,6 +43,13 @@ Route::middleware('auth:sanctum')->group(function () {
 
     // Self-service schedule lookup: any authenticated user can read their own shift.
     Route::get('/me/shift', [UserShiftScheduleController::class, 'me']);
+
+    // Persistent Notifications & FCM Device Tokens (strictly scoped to caller's own user_id)
+    Route::get('/notifications', [NotificationController::class, 'index']);
+    Route::patch('/notifications/{eventId}/read', [NotificationController::class, 'markRead']);
+    Route::post('/notifications/read-all', [NotificationController::class, 'markAllRead']);
+    Route::post('/device-tokens', [NotificationController::class, 'storeDeviceToken']);
+    Route::delete('/device-tokens', [NotificationController::class, 'destroyDeviceToken']);
 
     // User Management
     Route::get('/users', [UserController::class, 'index'])
@@ -51,6 +77,9 @@ Route::middleware('auth:sanctum')->group(function () {
 
     Route::put('/users/{user}/password', [UserController::class, 'updatePassword'])
         ->middleware('permission:users.update');
+
+    Route::delete('/users/{user}', [UserController::class, 'destroy'])
+        ->middleware('permission:users.delete');
 
     // Shift Templates (Tier 1: Time Slots)
     Route::get('/shifts', [ShiftTemplateController::class, 'index'])

@@ -3,6 +3,7 @@
 namespace App\Modules\Organization\Models;
 
 use Illuminate\Database\Eloquent\Model;
+use Illuminate\Database\Eloquent\SoftDeletes;
 use Illuminate\Database\Eloquent\Relations\BelongsTo;
 use Illuminate\Database\Eloquent\Relations\HasMany;
 use App\Foundation\Tenancy\TenantScoped;
@@ -10,7 +11,7 @@ use App\Modules\Auth\Models\User;
 
 class Plant extends Model
 {
-    use TenantScoped;
+    use TenantScoped, SoftDeletes;
 
     protected $table = 'org_plants';
     protected $fillable = ['tenant_id', 'city_id', 'plant_name', 'code', 'is_active'];

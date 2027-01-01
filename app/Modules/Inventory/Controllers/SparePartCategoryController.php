@@ -137,26 +137,13 @@ class SparePartCategoryController extends Controller
     public function destroy(int $id): JsonResponse
     {
         $category = SparePartCategory::findOrFail($id);
-
-        // Count without the data scope so a plant-scoped manager can never
-        // delete a category that still has parts in another plant.
-        $parts = SparePart::withoutGlobalScope('tenant_scope')
-            ->where('spare_part_category_id', $category->id)
-            ->count();
-
-        if ($parts > 0) {
-            $message = "{$category->name} is still used by {$parts} spare part(s). Reassign them before deleting.";
-
-            return response()->json([
-                'status' => 'error',
-                'message' => $message,
-                'errors' => ['category' => [$message]],
-            ], 409);
-        }
-
         $category->delete();
 
-        return response()->json(['status' => 'success', 'data' => null]);
+        return response()->json([
+            'status' => 'success',
+            'message' => "{$category->name} moved to Recycle Bin.",
+            'data' => null,
+        ]);
     }
 
     private function resolvePlant(DataScope $scope, Request $request): Plant

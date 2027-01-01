@@ -18,6 +18,7 @@ return new class extends Migration
             $table->time('end_time');     // e.g., 16:00:00
             $table->boolean('is_active')->default(true);
             $table->timestamps();
+            $table->softDeletes();
 
             $table->unique(['plant_id', 'shift_name']);
         });

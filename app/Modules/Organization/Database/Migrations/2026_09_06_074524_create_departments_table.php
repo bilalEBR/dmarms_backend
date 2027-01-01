@@ -14,6 +14,7 @@ return new class extends Migration
             $table->foreignId('plant_id')->constrained('org_plants')->cascadeOnDelete();
             $table->string('department_name');
             $table->timestamps();
+            $table->softDeletes();
         });
     }
 

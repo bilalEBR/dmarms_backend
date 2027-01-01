@@ -123,20 +123,11 @@ class ShiftTemplateController extends Controller
 
     public function destroy(ShiftTemplate $shift): JsonResponse
     {
-        if ($shift->assignments()->exists()) {
-            $shift->update(['is_active' => false]);
-            return response()->json([
-                'status' => 'success',
-                'message' => 'Shift template deactivated (has active assignments).',
-                'data' => $shift->fresh(),
-            ]);
-        }
-
         $shift->delete();
 
         return response()->json([
             'status' => 'success',
-            'message' => 'Shift template deleted.',
+            'message' => "{$shift->shift_name} moved to Recycle Bin.",
         ]);
     }
 }

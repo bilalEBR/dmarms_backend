@@ -54,10 +54,14 @@ class RepairLogService
             }
 
             if ($latest && ! $latest->superseded_at) {
+                $previousLogAt = $latest->technical_reviewed_at ?? $latest->submitted_at;
+                $isReopenedCycle = $workOrder->status === WorkOrder::STATUS_REOPENED
+                    || ($workOrder->reopened_at !== null && $previousLogAt !== null && $workOrder->reopened_at->gte($previousLogAt));
+
                 if (
                     $latest->technical_review_status === RepairLog::REVIEW_APPROVED
                     && ! $revisionRequested
-                    && $workOrder->status !== WorkOrder::STATUS_REOPENED
+                    && ! $isReopenedCycle
                 ) {
                     $this->fail('An approved repair log cannot be overwritten unless the work order is reopened or a revision was requested.');
                 }
@@ -166,8 +170,9 @@ class RepairLogService
         }
 
         $workOrder = $log->workOrder;
+        $isPreventive = $this->workflow->isPreventive($workOrder);
 
-        if ($workOrder->production_verification_status !== WorkOrder::PRODUCTION_APPROVED) {
+        if (! $isPreventive && $workOrder->production_verification_status !== WorkOrder::PRODUCTION_APPROVED) {
             $this->fail('Operator production release must be approved before technical review approval.');
         }
 
@@ -186,7 +191,7 @@ class RepairLogService
             WorkOrder::STATUS_COMPLETED,
             WorkOrder::STATUS_REJECTED,
         ], true)) {
-            if ($workOrder->production_verification_status === WorkOrder::PRODUCTION_PENDING) {
+            if (! $isPreventive && $workOrder->production_verification_status === WorkOrder::PRODUCTION_PENDING) {
                 $workOrder->update(['status' => WorkOrder::STATUS_READY_FOR_VERIFICATION]);
             }
 
@@ -285,6 +290,16 @@ class RepairLogService
         ?int $stepId = null,
         bool $isSystem = false
     ): RepairLogFeedback {
+        if (! $isSystem) {
+            $log->loadMissing('workOrder');
+            if ($log->workOrder && in_array($log->workOrder->status, [
+                WorkOrder::STATUS_COMPLETED,
+                WorkOrder::STATUS_REJECTED,
+            ], true)) {
+                $this->fail('Feedback cannot be sent on a completed or rejected work order.');
+            }
+        }
+
         if ($stepId !== null) {
             $step = $log->steps()->whereKey($stepId)->first();
 

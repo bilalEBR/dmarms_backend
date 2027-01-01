@@ -174,7 +174,7 @@ class AssetController extends Controller
 
     /**
      * Repair logs selected by the Technical Manager for this asset's permanent history.
-     * Supports server-side pagination, search, fault_category_id, date_from, and date_to filters.
+     * Supports server-side pagination, search, fault_category_id, technician_id, date_from, and date_to filters.
      */
     public function maintenanceHistory(Request $request, int $id): JsonResponse
     {
@@ -198,6 +198,20 @@ class AssetController extends Controller
             ->values()
             ->all();
 
+        $technicians = DB::table('maint_work_orders as wo')
+            ->join('maint_repair_logs as rl', 'rl.id', '=', 'wo.selected_repair_log_id')
+            ->join('auth_users as u', 'u.id', '=', 'rl.technician_user_id')
+            ->where('wo.asset_item_id', $asset->id)
+            ->where('wo.tenant_id', $asset->tenant_id)
+            ->whereNotNull('wo.selected_repair_log_id')
+            ->select('u.id', 'u.name')
+            ->distinct()
+            ->orderBy('u.name')
+            ->get()
+            ->map(fn ($tech) => ['id' => (int) $tech->id, 'name' => $tech->name])
+            ->values()
+            ->all();
+
         $query = clone $baseQuery;
 
         if ($search = trim((string) $request->query('search', ''))) {
@@ -216,6 +230,13 @@ class AssetController extends Controller
 
         if ($request->filled('fault_category_id') && $request->query('fault_category_id') !== 'all') {
             $query->where('fault_category_id', $request->integer('fault_category_id'));
+        }
+
+        if ($request->filled('technician_id') && $request->query('technician_id') !== 'all') {
+            $technicianId = $request->integer('technician_id');
+            $query->whereHas('selectedRepairLog', function ($log) use ($technicianId) {
+                $log->where('technician_user_id', $technicianId);
+            });
         }
 
         if ($dateFrom = trim((string) $request->query('date_from', ''))) {
@@ -299,6 +320,7 @@ class AssetController extends Controller
                     'asset' => $assetPayload,
                     'history' => $history,
                     'fault_categories' => $faultCategories,
+                    'technicians' => $technicians,
                 ],
                 'meta' => [
                     'current_page' => $paginated->currentPage(),
@@ -319,6 +341,7 @@ class AssetController extends Controller
                 'asset' => $assetPayload,
                 'history' => $history,
                 'fault_categories' => $faultCategories,
+                'technicians' => $technicians,
             ],
         ]);
     }
@@ -494,33 +517,13 @@ class AssetController extends Controller
     public function destroy(int $id): JsonResponse
     {
         $asset = AssetItem::findOrFail($id);
-
-        $workOrders = WorkOrder::where('asset_item_id', $asset->id)->count();
-        $downtime = DowntimeRecord::where('asset_item_id', $asset->id)->count();
-        $schedules = PreventiveSchedule::where('asset_item_id', $asset->id)->count();
-        $subsystems = Subsystem::where('asset_item_id', $asset->id)->count();
-
-        if ($workOrders > 0 || $downtime > 0 || $schedules > 0 || $subsystems > 0) {
-            $message = sprintf(
-                '%s has maintenance history (%d work orders, %d downtime records, %d PM schedules, %d subsystems) and cannot be deleted.',
-                $asset->name,
-                $workOrders,
-                $downtime,
-                $schedules,
-                $subsystems,
-            );
-
-            return response()->json([
-                'status' => 'error',
-                'message' => $message,
-                'errors' => ['asset' => [$message]],
-            ], 409);
-        }
-
-        $this->images->delete($asset->image_path);
         $asset->delete();
 
-        return response()->json(['status' => 'success', 'data' => null]);
+        return response()->json([
+            'status' => 'success',
+            'message' => "{$asset->name} moved to Recycle Bin.",
+            'data' => null,
+        ]);
     }
 
     public function uploadImage(Request $request, int $id): JsonResponse

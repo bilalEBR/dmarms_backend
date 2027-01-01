@@ -70,6 +70,8 @@ class RepairLogController extends Controller
                         ? [
                             'id' => $log->workOrder->id,
                             'work_order_number' => $log->workOrder->work_order_number,
+                            'type' => $log->workOrder->type,
+                            'source' => $log->workOrder->source,
                             'status' => $log->workOrder->status,
                             'priority' => $log->workOrder->priority,
                             'production_verification_status' => $log->workOrder->production_verification_status,
